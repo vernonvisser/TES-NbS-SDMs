@@ -1,0 +1,62 @@
+# ===========================================================================
+#  TES_NbS_SDMs - what git tracks
+#
+#  Data/, Output/ and spatialData/ are directory junctions into the Dropbox
+#  project folder. They are NOT tracked, and git must not walk into them:
+#  the patterns below stop it at the top of each tree.
+#
+#  Two small provenance tables are the deliberate exception - see the end.
+# ===========================================================================
+
+# ---- Junctions into Dropbox ----------------------------------------------
+#  No trailing slash: on Windows git sees these as directories, but a Linux
+#  clone (CHPC, Google Cloud) uses symlinks, which a trailing slash would NOT
+#  match - git would then commit the link itself. These patterns catch both.
+/Data
+/Output
+/spatialData
+
+# ---- Admin material: grant applications, CVs, signed MOUs. Not for GitHub -
+**/Admin/
+
+# ---- R and RStudio -------------------------------------------------------
+.Rproj.user/
+.Rhistory
+.RData
+.Rapp.history
+.Ruserdata
+.Renviron
+*.Rcheck/
+renv/library/
+renv/staging/
+renv/python/
+renv/sandbox/
+
+# ---- Office, Dropbox and OS detritus -------------------------------------
+~$*
+*.tmp
+*conflicted copy*
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ---- Large binaries: belt and braces, wherever they turn up --------------
+*.tif
+*.tiff
+*.grd
+*.gri
+*.nc
+*.rds
+*.RDS
+*.RData
+*.zip
+*.7z
+*.gz
+*.tar
+
+# ---- Note on provenance tables -------------------------------------------
+#  Summary_AUC_Boyce.csv and Table_species_information.csv are NOT tracked.
+#  Negating them inside an ignored directory does not work, and making it work
+#  would mean letting git walk the junction - a bad trade for two files that
+#  are reproducible and are going to Zenodo anyway. To version them, copy them
+#  deliberately into a tracked provenance/ folder.

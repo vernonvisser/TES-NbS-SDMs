@@ -1,0 +1,18 @@
+#!/bin/bash
+#PBS -l select=1:ncpus=12:mem=36gb
+#PBS -P CBBI1675
+#PBS -q serial
+#PBS -l walltime=48:00:00
+#PBS -e /mnt/lustre/users/vvisser/TES_NbS/std_err12.txt
+#PBS -o /mnt/lustre/users/vvisser/TES_NbS/std_out12.txt
+#PBS -N SDM12
+#PBS -M vervis@gmail.com
+#PBS -m abe
+
+# Add R module
+module add chpc/BIOMODULES R/4.2.0
+
+# make sure we're in the correct working directory.
+cd /mnt/lustre/users/vvisser/TES_NbS
+
+R --slave -f Code/TES_NbS_SDMs_CHPC12.R

@@ -1,0 +1,776 @@
+---
+title: "TES NbS Species Distribution Modelling Protocol"
+author: "Vernon Visser"
+date: '2022-08-16'
+output: html_document
+editor_options: 
+  markdown: 
+    wrap: sentence
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Useful references
+
+Check these out:
+
+Daru et al. 2021.
+
+Carlson et al. 2022.
+
+## Initial setup
+
+```{r, eval=F, echo=T, tidy=T, warning=F, message=F}
+# Create folders for storing code outputs
+dir.create("Data/")
+dir.create("Data/Spatial/")
+dir.create("Output/")
+
+# Read in packages
+library(dplyr)
+library(raster)
+
+```
+
+## Environmental predictor data
+
+R code chunk like this:
+
+```{r, eval=F, echo=T, tidy=T, warning=F, message=F}
+# Get environmental layers
+library(dismo)
+library(terra)
+
+# GCM names
+gcms = c("CCCma-CanRCM4.r2_historical-rcp85_CCCma-CanESM2",
+         "CLMcom-CCLM4-8-17.v1_historical-rcp85_CNRM-CERFACS-CNRM-CM5",
+         "CLMcom-CCLM4-8-17.v1_historical-rcp85_MOHC-HadGEM2-ES",
+         "CLMcom-CCLM4-8-17.v1_historical-rcp85_ICHEC-EC-EARTH",
+         "CLMcom-CCLM4-8-17.v1_historical-rcp85_MPI-M-MPI-ESM-LR",
+         "GERICS-REMO2009.v1_historical-rcp85_IPSL-IPSL-CM5A-LR",
+         "GERICS-REMO2009.v1_historical-rcp85_MIROC-MIROC5")
+
+# Get list of climate layers
+clim_files = list.files("Data/Spatial/sdm_rcp85_v3/bsl/")
+clim_files = clim_files[clim_files!="tasmin_day_GERICS-REMO2009.v1_historical-rcp85_MIROC-MIROC5.r1i1p1_AFR-44_19510101-20991231_bc_qdm_bsl.nc.aux.xml"]
+
+#Create raster stacks for each GCM
+gcm_stack_fn = function(gcm_num){
+  rast_stack = rast(paste0("Data/Spatial/sdm_rcp85_v3/bsl/",clim_files[grep(gcms[gcm_num],clim_files)]))
+  return(rast_stack)
+}
+env_stack_bsl1 = gcm_stack_fn(1)
+env_stack_bsl2 = gcm_stack_fn(2)
+env_stack_bsl3 = gcm_stack_fn(3)
+env_stack_bsl4 = gcm_stack_fn(4)
+env_stack_bsl5 = gcm_stack_fn(5)
+env_stack_bsl6 = gcm_stack_fn(6)
+env_stack_bsl7 = gcm_stack_fn(7)
+
+
+
+# SoilGrids soil variables (calculated for top 4 soil layers in Google Earth Engine) at 1 km resolution
+# https://code.earthengine.google.com/8aae3e37480cdb40be8ff96256211db8
+# Merge E & W hemisphere rasters exported from Google Earth Engine
+proj_dirs = list.dirs(recursive = F)
+if(!"Data/Spatial/SoilGrids/" %in% proj_dirs){dir.create("Data/Spatial/SoilGrids/")}
+# pH
+# download.file("https://www.dropbox.com/s/arxiuc313b5mdry/SoilGrids_ph_E.tif?raw=1", "Data/Spatial/SoilGrids_ph_E.tif", mode = "wb")
+# download.file("https://www.dropbox.com/s/gtrumaf7f5ojasg/SoilGrids_ph_W.tif?raw=1", "Data/Spatial/SoilGrids_ph_W.tif", mode = "wb")
+# phE = raster("Data/Spatial/SoilGrids_ph_E.tif")
+# phW = raster("Data/Spatial/SoilGrids_ph_W.tif")
+# soil_ph = merge(phE, phW, filename = "Data/Spatial/SoilGrids/SoilGrids_ph.tif")
+# 
+# #Clay
+# download.file("https://www.dropbox.com/s/2d2dk59lye4px4w/SoilGrids_clay_E.tif?raw=1", "Data/Spatial/SoilGrids_clay_E.tif", mode = "wb")
+# download.file("https://www.dropbox.com/s/4xd95j4th3cgxdh/SoilGrids_clay_W.tif?raw=1", "Data/Spatial/SoilGrids_clay_W.tif", mode = "wb")
+# clayE = raster("Data/Spatial/SoilGrids_clay_E.tif")
+# clayW = raster('Data/Spatial/SoilGrids_clay_W.tif')
+# soil_clay = merge(clayE, clayW, filename='Data/Spatial/SoilGrids/SoilGrids_clay.tif')
+# 
+# #Silt
+# download.file("https://www.dropbox.com/s/btwoui31vva5huz/SoilGrids_silt_E.tif?raw=1", "Data/Spatial/SoilGrids_silt_E.tif", mode = "wb")
+# download.file("https://www.dropbox.com/s/w1v432m6mwg5f8b/SoilGrids_silt_W.tif?raw=1", "Data/Spatial/SoilGrids_silt_W.tif", mode = "wb")
+# siltE = raster("Data/Spatial/SoilGrids_silt_E.tif")
+# siltW = raster("Data/Spatial/SoilGrids_silt_W.tif")
+# soil_silt = merge(siltE, siltW, filename = "Data/Spatial/SoilGrids/SoilGrids_silt.tif")
+# 
+# #Bulk density
+# download.file("https://www.dropbox.com/s/8nzl58ghg5nqqwv/SoilGrids_bd_E.tif?raw=1", "Data/Spatial/SoilGrids_bd_E.tif", mode = "wb")
+# download.file("https://www.dropbox.com/s/6bsthb055b69qgk/SoilGrids_bd_W.tif?raw=1", "Data/Spatial/SoilGrids_bd_W.tif", mode = "wb")
+# bdE = raster("Data/Spatial/SoilGrids_bd_E.tif")
+# bdW = raster("Data/Spatial/SoilGrids_bd_W.tif")
+# soil_bd = merge(bdE, bdW, filename="Data/Spatial/SoilGrids/SoilGrids_bd.tif")
+
+# Resample to resolution of other environmental rasters
+soil_ph = rast("Data/Spatial/SoilGrids/SoilGrids_ph.tif")
+soil_ph = resample(soil_ph, env_stack_bsl7, filename='Data/Spatial/SoilGrids/soil_ph_CORDEX.tif', overwrite = T)
+soil_clay = rast("Data/Spatial/SoilGrids/SoilGrids_clay.tif")
+soil_clay = resample(soil_clay, env_stack_bsl7, filename='Data/Spatial/SoilGrids/soil_clay_CORDEX.tif', overwrite = T)
+soil_silt = rast("Data/Spatial/SoilGrids/SoilGrids_silt.tif")
+soil_silt = resample(soil_silt, env_stack_bsl7, filename='Data/Spatial/SoilGrids/soil_silt_CORDEX.tif', overwrite = T)
+soil_bd = rast("Data/Spatial/SoilGrids/SoilGrids_bd.tif")
+soil_bd = resample(soil_bd, env_stack_bsl7, filename='Data/Spatial/SoilGrids/soil_bd_CORDEX.tif', overwrite = T)
+
+# Add to raster stacks
+env_stack_bsl1 = rast(c(env_stack_bsl1, soil_ph, soil_clay, soil_silt, soil_bd))
+env_stack_bsl2 = rast(c(env_stack_bsl2, soil_ph, soil_clay, soil_silt, soil_bd))
+env_stack_bsl3 = rast(c(env_stack_bsl3, soil_ph, soil_clay, soil_silt, soil_bd))
+env_stack_bsl4 = rast(c(env_stack_bsl4, soil_ph, soil_clay, soil_silt, soil_bd))
+env_stack_bsl5 = rast(c(env_stack_bsl5, soil_ph, soil_clay, soil_silt, soil_bd))
+env_stack_bsl6 = rast(c(env_stack_bsl6, soil_ph, soil_clay, soil_silt, soil_bd))
+env_stack_bsl7 = rast(c(env_stack_bsl7, soil_ph, soil_clay, soil_silt, soil_bd))
+
+#Create raster with common NA cells across all rasters
+envNA = envStack[[1]]
+envNA <- overlay(envNA, envStack[[2]], envStack[[3]], envStack[[4]],envStack[[5]], envStack[[6]], 
+                 envStack[[7]], envStack[[8]], envStack[[9]], envStack[[10]], envStack[[11]],
+                 fun = function(x,a,b,c,d,e,f,g,h,i,j) {
+  x[is.na(a[])|is.na(b[])|is.na(c[])|is.na(d[])|is.na(e[])
+    |is.na(f[])|is.na(g[])|is.na(h[])|is.na(i[])|is.na(j[])] <- NA
+  return(x)
+}, filename = "Data/Spatial/rastNA.tif", overwrite = T)
+plot(envNA)
+
+```
+
+## Occurrence data download and cleaning
+# Ocurrence data download from GBIF
+```{r echo=F, message=FALSE, warning=FALSE, results="hide", error=F}
+user = "vervis" # GBIF user name
+pwd = "9krZQ5gFYeH!bzA" # GBIF password
+email = "vervis@gmail.com" # Your email
+```
+
+```{r, echo=T, tidy=T, warning=F, results="hide", message=F}
+library(rgbif)
+
+# Set up your username etc., which will be needed later
+# user = "" # GBIF user name
+# pwd = "" # GBIF password
+# email = "" # Your email
+
+#Get species list
+sppList = read.csv("Output/Species_list/Combined_list.csv")
+sppList$genus = unlist(lapply(strsplit(sppList$name, split = " "), "[", 1))
+sppList$spEpithet = unlist(lapply(strsplit(sppList$name, split = " "), "[", 2))
+
+# Get GBIF taxon keys
+gbif_taxon_keys = sppList %>%
+  pull("name") %>%
+  name_backbone_checklist()  %>% # Match to backbone
+  filter(!matchType == "NONE") %>% # Get only matched names
+  pull(usageKey) # Get the gbif taxonkeys
+
+# Create GBIF download using matched gbif_taxon_keys from above 
+downloadSetup = occ_download(
+  pred_in("taxonKey", gbif_taxon_keys),
+  pred_in("basisOfRecord", c('PRESERVED_SPECIMEN','HUMAN_OBSERVATION','OBSERVATION','MACHINE_OBSERVATION')),
+  pred("hasCoordinate", TRUE),
+  pred("hasGeospatialIssue", FALSE),
+  pred_gte("year", 1950),
+  format = "SIMPLE_CSV",
+  user = user,pwd = pwd,email = email
+)
+
+# We can now look at the download key
+downloadSetup
+
+# Save citation
+writeLines(attr(downloadSetup, "citation"), "Data/GBIF/GBIF_download_citation.txt")
+  
+# Take a look and see if our download is ready and see metadata associated with it
+occ_download_meta(key = "0142651-230224095556074")
+
+# Download the dataset from GBIF to a folder you choose
+occurrences = occ_download_get(key = "0142651-230224095556074", path = "Data/GBIF/", overwrite = TRUE) 
+
+# Unzip the downloaded data
+unzip("Data/GBIF/0142651-230224095556074.zip", exdir="Data/GBIF/")
+```
+
+# GBIF occurrence data splitting into separate files per species
+```{r, echo=T, tidy=T, warning=F, results="hide", message=F}
+library(LaF)
+
+# Get column names of the GBIF download file
+hdr = scan('Data/GBIF/0142651-230224095556074.csv', sep='\t', what='character', skip=0, nlines=1, fill=T)
+
+#Create new file with " replaced by '
+#Open the input and output files
+conin <- file('Data/GBIF/0142651-230224095556074.csv', "rt")
+conout <- file("Data/GBIF/GBIFdata.csv", "wt")
+# we will be reading blocks of data: number of lines read:
+blocksize <- 1E6
+while(TRUE) {
+  lines <- readLines(conin, n=blocksize)
+  # replace '"' by '', using fixed=TRUE is much faster
+  lines <- gsub('\"', '', lines, fixed=TRUE)
+  # write the lines without the '"' to the output connection
+  writeLines(lines, conout)
+  # test to see if we have reached the end of the file; if so quit loop
+  if (length(lines) < blocksize) break;
+}
+close(conin)
+close(conout)
+
+# Use LaF to open connection to GBIF download file
+# Check a few lines
+scan('Data/GBIF/0142651-230224095556074.csv', sep='\t', what='character', skip=1237, nlines=1, fill=T, quote = "")
+scan('Data/GBIF/GBIFdata.csv', sep='\t', what='character', skip=2, nlines=1, fill=T, quote = "")
+# Open us LaF
+datlaf = laf_open_csv('Data/GBIF/GBIFdata.csv', 
+                      column_types = c('string','string','string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string','string','string',
+                                       'string'),
+                      column_names=hdr,
+                      sep='\t', skip=1, ignore_failed_conversion=T)
+
+#Loop to read in data from GBIFdata.csv and write to separate files for each species
+sub = 1
+while(TRUE){
+  print(sub)
+  #Read in subset of the GBIF file
+  subDat = datlaf[c(1+c(sub-1)*50000):c(sub*50000),c(1,10,13,16,17,22,23,24,33,36,50)]
+  sub = sub + 1
+  #Test to see if there are any remaining rows, else end loop
+  if (nrow(subDat)==0) break;
+  #Get vector of unique species names
+  spp = unique(subDat$species)
+  #Split into genera and species epithets
+  genera = unname(unlist(sapply(spp, function(x) lapply(strsplit(as.character(x), split=' '),'[',1))))
+  spEpithets = unname(unlist(sapply(spp, function(x) lapply(strsplit(as.character(x), split=' '),'[',2))))
+  
+  #Get list of CSVs already written for species
+  sppFiles = list.files("Data/GBIF/GBIF_species")
+  
+  #Loop through species and write data to CSV for each species
+  for(s in 1:length(spp)){
+    spFileName = paste0(genera[s],"_",spEpithets[s],".csv")
+    spDat = subDat[subDat$species==spp[s],]
+    if(spFileName%in%sppFiles){
+      write.table(spDat, paste0("Data/GBIF/GBIF_species/",spFileName), 
+                  sep = ",", col.names = !file.exists(paste0("Data/GBIF/GBIF_species/",spFileName)), 
+                  append = T, row.names=F)
+    } else {
+      write.csv(spDat, paste0("Data/GBIF/GBIF_species/",spFileName), row.names=F) 
+    }
+  }
+}
+```
+
+
+# Occurrence data cleaning
+```{r, echo=T, tidy=T, warning=F, results="hide", message=F}
+library(CoordinateCleaner)
+library(countrycode)
+library(biogeo)
+library(rnaturalearth)
+
+# Create ID raster for identifying duplicate points within pixels
+envNA = raster("Data/Spatial/rastNA.tif")
+rastID = envNA
+rastID[!is.na(rastID)] = 1:ncell(rastID[!is.na(rastID)])
+
+# Get list of species files
+spp_files = list.files("Data/GBIF/GBIF_species/")
+spp_files = spp_files[spp_files!="NA_NA"]
+
+# Get shapefile for countries and urban areas fron naturalearth
+ne_download(
+  scale = 50,
+  type = "countries",
+  destdir = "Data/Spatial/"
+)
+shp_countries = shapefile("Data/Spatial/ne_50m_admin_0_countries.shp")
+names(shp_countries)[names(shp_countries)=="ISO_A3"] = "iso_a3"
+ne_download(
+  scale = 50,
+  type = "urban_areas",
+  destdir = "Data/Spatial/"
+)
+shp_urban = shapefile("Data/Spatial/ne_50m_urban_areas.shp")
+
+# Create list to store the number of occurrences for each species
+summ_occ_cleaned = list()
+
+# Loop through species
+for(sp in 41075:length(spp_files)){ 
+  print(sp)
+  # Read in occurrences
+  occ_sp = read.csv(paste0("Data/GBIF/GBIF_species/",spp_files[sp]))
+
+  if(nrow(occ_sp)>20){
+    # Rename lon and lat
+  occ_sp = occ_sp %>% rename(lon = decimalLongitude, lat = decimalLatitude)
+
+  # Points with zero coordinates, zero latitude and longitude
+  occ_sp = occ_sp %>% filter(lon!=0 & lat!=0)
+
+  # Points in the sea
+  if(nrow(occ_sp)>0){
+    occNA = extract(envNA, cbind(occ_sp$lon, occ_sp$lat))
+    occ_sp = occ_sp[!is.na(occNA),]
+  }
+  
+  # Set up data for cleaning using CoordinateCleaner
+  if(nrow(occ_sp)>0){
+    if(any(is.na(occ_sp$countryCode))){
+      occ_sp$countryCode[is.na(occ_sp$countryCode)] = "NAM" 
+    } else {
+      occ_sp$countryCode =  countrycode(occ_sp$countryCode, origin =  'iso2c', destination = 'iso3c') #Change country code to ISO3 format
+    }
+  }
+  
+  if(nrow(occ_sp)>0){
+    try({
+      occ_sp_clean = clean_coordinates(x = occ_sp, lon = "lon", lat = "lat",
+                               countries = "countryCode", 
+                               species = "species",
+                               tests = c("capitals", "centroids", "countries", 
+                                         "equal", "gbif", "institutions", "urban"),
+                               country_ref = shp_countries,
+                               urban_ref = shp_urban)
+    # summary(occ_sp_clean)
+    })
+    if(exists("occ_sp_clean")){
+      # Remove equal lat and lon, points in capital cities, centroids, urban areas and points at herbaria/institutions
+    occ_sp_clean = occ_sp_clean %>% filter(.equ, .cap, .cen, .urb, .inst)
+    } else {
+      occ_sp_clean = clean_coordinates(x = occ_sp, lon = "lon", lat = "lat",
+                               countries = "countryCode", 
+                               species = "species",
+                               tests = c("capitals", "centroids", "countries", 
+                                         "equal", "gbif", "institutions"),
+                               country_ref = shp_countries,
+                               urban_ref = shp_urban)
+      occ_sp_clean = occ_sp_clean %>% filter(.equ, .cap, .cen, .inst)
+    }
+  } else {
+    occ_sp_clean = occ_sp
+  }
+  
+  # Remove records older than 1950
+  if(nrow(occ_sp_clean)>0){
+    occ_sp_clean = occ_sp_clean %>% filter(year > 1950)
+  }
+  
+  # Remove records with coordinate uncertainty larger than half environmental raster pixel size (10 arcmin) = 10*1.86/2 = 9.3 km ~ 10 km
+  if(nrow(occ_sp_clean)>0){
+    occ_sp_clean = occ_sp_clean %>% filter(coordinateUncertaintyInMeters < 10000 | is.na(coordinateUncertaintyInMeters))
+  }
+  
+  # Check for rounding of coordinates
+  if(nrow(occ_sp_clean)>0){
+    occ_sp_coord_round = precisioncheck(occ_sp_clean, x = "lon", y = "lat", s=10, e=30)
+  occ_sp_clean = occ_sp_coord_round %>% 
+    filter(p10m==0 & p15m==0 & p20m==0 & p25m==0 & p30m==0)
+  
+  # Duplicate points
+  dups = terra::extract(rastID, cbind(occ_sp_clean$lon, occ_sp_clean$lat))
+  occ_sp_clean = occ_sp_clean[!duplicated(dups),]
+  }
+  
+  
+  # Select only necessary columns for species of interest
+  occ_sp_write = occ_sp_clean %>%
+    dplyr::select(lon, lat, species, gbifID, locality, countryCode, coordinateUncertaintyInMeters, year, basisOfRecord, issue)
+  rm(occ_sp_clean)
+  
+  # Write to CSV
+  if(nrow(occ_sp_write)>0){
+    write.csv(occ_sp_write, paste0("Output/GBIF_cleaned/",spp_files[sp]), row.names = F)
+    }
+  
+  # Write summary of number of occurrences
+  summ_occ_cleaned[[sp]] = data.frame(spp_file = spp_files[sp], num_occ = nrow(occ_sp_write))
+  summ_occ_cleaned_df = as.data.frame(do.call(rbind, summ_occ_cleaned))
+  
+  #Write to CSV
+  write.csv(summ_occ_cleaned_df, "Output/Summary_occurrences_cleaning.csv", row.names = F)
+  
+  } else {
+  # Write summary of number of occurrences
+  summ_occ_cleaned[[sp]] = data.frame(spp_file = spp_files[sp], num_occ = nrow(occ_sp))
+  summ_occ_cleaned_df = as.data.frame(do.call(rbind, summ_occ_cleaned))
+  
+  #Write to CSV
+  write.csv(summ_occ_cleaned_df, "Output/Summary_occurrences_cleaning.csv", row.names = F)
+  }
+  
+}
+
+
+```
+
+
+
+
+## Model domain extent
+
+We developed SDMs using occurrence data from both of species native and invaded ranges (Supplementary Data 1 and 2) in order to avoid underestimating a species' entire niches, because alien terrestrial animals can occupy novel realised niches in new ranges64,65,66.
+<https://www.nature.com/articles/s41467-020-16719-2>
+
+Hill, M. P., Gallardo, B.
+& Terblanche, J. S. A global assessment of climatic niche shifts and human influence in insect invasions.
+Glob.
+Ecol.
+Biogeogr.
+26, 679--689 (2017).
+
+Early, R.
+& Sax, D. F. Climatic niche shifts between species' native and naturalized ranges raise concern for ecological forecasts during invasions and climate change.
+Glob.
+Ecol.
+Biogeogr.
+23, 1356--1365 (2014).
+
+Li, Y. M., Liu, X., Li, X. P., Petitpierre, B.
+& Guisan, A. Residence time, expansion toward the equator in the invaded range and native range size matter to climatic niche shifts in non-native species.
+Glob.
+Ecol.
+Biogeogr.
+23, 1094--1104 (2014).
+
+```{r eval=F, echo=F, message=FALSE, warning=FALSE, tidy=T}
+library(fasterize)
+library(enmSdm)
+library(dplyr)
+library(sf)
+
+occThin = read.csv("Output/occThin.csv")
+#Create sf object from occThin
+occThinSf = st_as_sf(x = occThin,
+                     coords = c("Longitude", "Latitude"),
+                     crs = CRS("+init=epsg:3857")) #"+init=epsg:4326"
+
+# Create 500 km circular buffers around presence localities for sampling background points
+buffs = sf::st_buffer(occThinSf, dist=500/1.86/60)
+# Merge all buffer circles into one shapefile layer
+buffs = st_union(buffs)
+buffs = st_sf(buffs)
+# Convert shapefile to raster
+envNA = raster("Data/Spatial/rastNA.tif")
+buffsR = fasterize(buffs, raster=envNA, fun='max')
+backg = overlay(buffsR, envNA, fun = function(x, y) {
+  x[is.na(y[])] <- NA
+  return(x)
+})
+# Give ID values to background raster
+backg[!is.na(backg)] = 1:ncell(backg[!is.na(backg)])
+# Get IDs for pixels in which occurrences occur and remove these
+occIDs = extract(backg, cbind(occThin$Longitude, occThin$Latitude))
+backg[occIDs] = NA
+writeRaster(backg, "Data/Spatial/backg.tif", overwrite = T)
+
+# Get background grid weighted by number of occurrences of other species
+pointcount = function(r, pts){
+  # make a raster of zeroes like the input
+  r2 = r
+  r2[] = 0
+  # get the cell index for each point and make a table:
+  counts = table(cellFromXY(r,pts))
+  # fill in the raster with the counts from the cell index:
+  r2[as.numeric(names(counts))] = counts
+  return(r2)
+}
+backCount = pointcount(backg, cleanOcc %>% dplyr::select(lon, lat))
+
+# Weighted sample of 30,000 background points from within background area defined above
+backsXY = sampleRast(backCount, n = 40000, prob = T) # Sample extra for NAs
+backsXY = as.data.frame(backsXY)
+# envStack = stack("Data/Spatial/envStack.grd")
+backsXYenv = as.data.frame(extract(envStack, backsXY))
+summary(backsXYenv)
+# backsXY = backsXY[-which(rowSums(is.na(backsXYenv)) > 0), ]
+backsXY = backsXY[sample(nrow(backsXY), size=30000, replace=F),]
+write.csv(backsXY, "Output/backsXY.csv", row.names = F)
+```
+
+```{# {r echo=T, message=FALSE, warning=FALSE, tidy=T, eval = TRUE}
+# library(raster)
+# library(dplyr)
+# remotes::install_github('rspatial/rspat')
+# library(rspat)
+# library(spatialEco)
+# 
+# occ_sf = st_as_sf(occ, coords = c("lon","lat"))
+# occV = vect(st_as_sf(occ, coords = c("lon","lat")))
+# 
+# download.file("https://www.dropbox.com/s/al9avf858ee9qz4/Ecoregions2017_WGS84.shp?raw=1",
+#               "Data/Spatial/Ecoregions2017_WGS84.shp", mode = "wb")
+# download.file("https://www.dropbox.com/s/ssvocmjawfcjhz5/Ecoregions2017_WGS84.dbf?raw=1",
+#               "Data/Spatial/Ecoregions2017_WGS84.dbf", mode = "wb")
+# download.file("https://www.dropbox.com/s/p6lcmrbodc1i2a9/Ecoregions2017_WGS84.prj?raw=1",
+#               "Data/Spatial/Ecoregions2017_WGS84.prj", mode = "wb")
+# download.file("https://www.dropbox.com/s/ot3np7tal1hd9vl/Ecoregions2017.shx?raw=1",
+#               "Data/Spatial/Ecoregions2017_WGS84.shx", mode = "wb")
+# 
+# ecoreg = st_read("Data/Spatial/Ecoregions2017_WGS84.shp")
+# ecoregV = vect(ecoreg)
+# 
+# st_crs(occ_sf) = st_crs(ecoreg)
+# crs(occV) = crs(ecoregV)
+# 
+# ecoreg_occ = point.in.poly(occ_sf, ecoreg, duplicate = F)
+# 
+# i <- which(relate(ecoregV, occV, "intersects"))
+# ecoreg_occ = ecoregV[i]
+# 
+# ecoreg_occ = ecoreg[ecoreg$OBJECTID==i,]
+
+```
+
+## Remove collinear variables from environmental predictors
+
+```{r eval=F, echo=F, message=FALSE, warning=FALSE, tidy=T}
+library(usdm)
+library(dplyr)
+library(raster)
+
+# Get environmental variables
+envStack = stack("Data/Spatial/envStack.grd")
+
+# Join occurrence and background data
+occThin = read.csv("Output/occThin.csv")
+backsXY = read.csv("Output/backsXY.csv")
+
+occThin = occThin %>% rename(x = Longitude, y = Latitude)
+
+paDat = rbind(occThin, backsXY)
+write.csv(paDat, "Output/paDat.csv", row.names = F)
+
+paEnv = extract(envStack, paDat)
+summary(paEnv)
+# paEnv = paEnv[-which(rowSums(is.na(paEnv)) > 0), ]
+
+vifSelect = vifcor(paEnv, th = 0.7)
+
+round(cor(paEnv), 2)
+
+excl = vifSelect@excluded
+excl[excl %in% "AI_CGIAR"] = "wc2.0_bio_10m_15" #"bio15"
+
+envStackUncor = raster::subset(envStack, names(envStack)[!names(envStack)%in%excl])
+
+# Mask unsampled regions
+envStackUncor = mask(envStackUncor, backg, filename = "Output/Predictors/envStackUncor.grd", format = "raster", overwrite = T)
+
+
+```
+
+## Species distribution modelling using MaxEnt
+```{r echo=T, message=FALSE, warning=FALSE, tidy=T, eval = F}
+library(blockCV)
+library(sf)
+library(rmaxent)
+library(dismo)
+library(dplyr)
+library(ggplot2)
+library(rnaturalearth)
+library(broom)
+
+#Get prepPara function for setting maxent parameters
+devtools::source_url("https://raw.githubusercontent.com/shandongfx/nimbios_enm/master/Appendix2_prepPara.R")
+
+
+paDat = read.csv("Output/paDat.csv")
+nOcc = nrow(paDat)-30000
+paDat = data.frame(Species = c(rep(1, nOcc),
+                   rep(0, 30000)), paDat)
+paDatEnv = extract(envStackUncor, cbind(paDat$x, paDat$y))
+summary(paDatEnv)
+paDat = paDat[-which(rowSums(is.na(paDatEnv)) > 0), ]
+#Create sf object from paDat
+paSf = st_as_sf(x = paDat,
+                     coords = c("x", "y"),
+                     crs = CRS("+init=epsg:4326"))
+
+
+envNA = raster('Data/Spatial/rastNA.tif')
+
+#Choose block size for environmentally separated k-fold cross-validation
+rng = spatialAutoRange(envStackUncor, speciesData=paSf, doParallel=T, showPlots=F)
+bSize = rng$range #243828
+
+#blockCV for getting spatially independent blocks for cross validation
+numFolds = 5
+sb = spatialBlock(speciesData = paSf,
+                  species = "Species",
+                  rasterLayer = envStackUncor[[1]],
+                  theRange = bSize, # size of the blocks
+                  k = numFolds,
+                  selection = "random",
+                  iteration = 50, # find evenly dispersed folds
+                  biomod2Format = F,
+                  showBlocks = T,
+                  seed = 1)
+paDat$foldIDs = sb$foldID 
+
+#Check number of presences and absences in each fold
+numPAfolds = paDat %>%
+  group_by(Species, foldIDs) %>%
+  summarise(n = n())
+#Should have at least four presences in each fold. If not, reduce number of folds
+if(any(numPAfolds$n[numPAfolds$species==1]<=4)){
+  numFolds = 3
+  sb = spatialBlock(speciesData = paSf,
+                    species = "species",
+                    rasterLayer = envNA,
+                    theRange = bSize, # size of the blocks
+                    k = numFolds,
+                    selection = "random",
+                    iteration = 50, # find evenly dispersed folds
+                    biomod2Format = F,
+                    showBlocks = F,
+                    seed = 1)
+  pa$foldIDs = sb$foldID
+}
+
+#Add environmental data to PA data
+paDat = cbind(paDat, raster::extract(envStackUncor, cbind(paDat$x, paDat$y)))
+
+# Try different regularisation parameters
+#Some initialisation stuff
+regParams = seq(0, 15, 0.5)
+results.file = "Output/Maxent_models/SDMresults.csv"
+counter = 0
+results = list() # List for storing results
+# memory.limit(size=32172)
+
+for(regParam in 1:length(regParams)){
+  print(regParam)
+  # Run MaxEnt for each fold
+  for(fold in 1:numFolds){
+    # Arguments prepared using prepPara
+    if(nrow(paDat[paDat$Species==1 & paDat$foldIDs==fold,]>200)){ #LQP features for n>200, LQ for n<=200
+    args = prepPara(userfeatures='LQP', outputformat='cloglog',
+                    betamultiplier=regParams[regParam],
+                    replicates=1, doclamp=T, removeduplicates=F, responsecurves=T)
+    } else {
+      args=prepPara(userfeatures='LQ', outputformat='cloglog', 
+                    betamultiplier=regParams[regParam],
+                    replicates=1, doclamp=T, removeduplicates=F, responsecurves=T) 
+    }
+    args = c(args, 'noaddsamplestobackground')
+    #Maxent
+    paFold = paDat %>% filter(foldIDs!=fold)
+    mx = dismo::maxent(x = envStackUncor, 
+                       p = paFold %>% filter(Species==1) %>% dplyr::select(x,y), 
+                       a = paFold %>% filter(Species==0) %>% dplyr::select(x,y),
+                       path = "Output/Maxent_models/Pinus_radiata/",
+                       args = args)
+        # if(any(is.na(mx@results))){
+        #   aucs[fold] = NA
+        #   results = read.csv(results.file)
+        #   resM = data.frame(model=modName, np=nrow(paFold%>%filter(species==1)), na=nrow(paFold%>%filter(species==0)), 
+        #                     auc=NA, cor=NA, pcor=NA, prevalence=NA, 
+        #                     ODP=NA, CCR=NA, TPR=NA, TNR=NA, FPR=NA, FNR=NA, 
+        #                     PPP=NA, NPP=NA, MCR=NA, OR=NA, 
+        #                     kappa=NA)
+        #   results = rbind(results, resM)
+        #   write.csv(results, file = results.file, row.names=F)
+        # } else {
+    
+    # Predict model results    
+    prediction = rmaxent::project(mx, envStackUncor)[[3]]
+    # Model evaluation
+    pvals = raster::extract(prediction, paDat %>% filter(foldIDs==fold & Species==1) %>%
+                              dplyr::select(x,y)) 
+    avals = raster::extract(prediction, paDat %>% filter(foldIDs==fold & Species==0) %>%
+                              dplyr::select(x,y))
+    e = evaluate(p=pvals, a=avals)
+    
+    
+    # prediction = rmaxent::project(mx, newdata = paDat %>%
+    #                                 filter(foldIDs==fold))$prediction_cloglog
+    # 
+    # #Model evaluation
+    # e = evaluate(p = prediction[paDat$Species==1 & paDat$foldIDs==fold],
+    #              a = prediction[paDat$Species==0 & paDat$foldIDs==fold])
+        
+    #Summary results
+    counter = counter + 1
+    save(counter, file="Output/Maxent_models/counter.RData")
+    results[[counter]] = data.frame(species = "Pinus radiata", fold = fold,
+                                    regParam = regParam, 
+                                    np = e@np, na =e @na, auc = e@auc) 
+    resultsDat = as.data.frame(do.call(rbind, results))
+    write.csv(resultsDat, file = results.file, row.names=F)
+    # } #End: any(is.na(mx@results))
+  } #End folds
+} #End loop: different regularisation parameters
+
+# Find best regularisation parameter value
+resultsRP = resultsDat %>%
+  group_by(species, regParam) %>%
+  summarize(aucMean = mean(auc, na.rm = TRUE))
+regParamBest = which(resultsRP$aucMean==max(resultsRP$aucMean))
+
+# envStackWClim = stack(paste0("C:/Users/Admin/Dropbox/GIS/Earth_observations/Climate/WORLDCLIM/10_min/bio/wc2.0_bio_10m_",c(paste0("0",1:9),10:19),".tif"))
+
+# Use best regularisation parameter to get predicted distribution (unweighted ensemble)
+for(fold in 1:numFolds){
+  print(fold)
+  # Arguments prepared using prepPara
+  if(nrow(paDat[paDat$Species==1 & paDat$foldIDs==fold,]>200)){ #LQP features for n>200, LQ for n<=200
+    args = prepPara(userfeatures='LQP', outputformat='cloglog', betamultiplier=regParamBest,
+                    replicates=1, doclamp=T, removeduplicates=F, responsecurves=T)
+  } else {
+    args=prepPara(userfeatures='LQ', outputformat='cloglog', betamultiplier=regParamBest,
+                    replicates=1, doclamp=T, removeduplicates=F, responsecurves=T) 
+  }
+  args = c(args, 'noaddsamplestobackground')
+  # Maxent
+  paFold = paDat %>% filter(foldIDs!=fold)
+  mxBest = dismo::maxent(x = envStackUncor,
+                     p = paFold %>% filter(Species==1) %>% dplyr::select(x,y), 
+                     a = paFold %>% filter(Species==0) %>% dplyr::select(x,y),
+                     path = "Output/Maxent_models/Pinus_radiata/",
+                     args = args)
+      
+  # Project model results
+  # modName = paste0(genus,'_',spEpithet,'_regParam',regParamBest,'_fold',fold)
+  modName = paste0('Pinus_radiata_regParam',regParamBest,'_fold',fold)
+  predcloglog = dismo::predict(mxBest, envStack, 
+                               filename =
+                            paste0('Output/Maxent_models/Pinus_radiata/',modName,'.tif'),
+                               progress = "text", args = 'outputformat=Cloglog',
+                            overwrite = T)
+} # End folds
+
+
+predStack = stack(paste0("Output/Maxent_models/Pinus_radiata/Pinus_radiata_regParam",
+                         regParamBest,'_fold',1:numFolds,".tif"))
+predDist = calc(predStack, mean, na.rm = T)
+plot(predDist)
+
+#Occurrence map
+occThin$prob = raster::extract(predDist, occThin[,c('x','y')]) #Get suitability values for occurrences
+#Get world map
+wrld = ne_countries()
+wrldtidy = tidy(wrld) #Convert to tbl format for ggplot plotting
+ggplot() +
+  geom_polygon(data=wrldtidy, aes(x=long, y=lat, group=group), color = "black", fill='white', size = 0.1) +
+  geom_point(data=occThin, aes(x=x, y=y, color=prob), size=2, shape=16) +
+  scale_color_gradientn(colours = c('#2c7bb6','#2c7bb6','#abd9e9','#fdae61','#d7191c'), na.value = "transparent",
+                        name='Suitability', limits=c(0,1), breaks=c(0.25,0.5,0.75)) +
+  guides(color = guide_colourbar(title.hjust = 0.5, title.position='top')) +
+  coord_quickmap(expand = FALSE) +
+  theme_bw() +
+  theme(panel.grid.major = element_blank(),
+        panel.grid.minor = element_blank(),
+        legend.position = "bottom",
+        plot.background = element_blank(),
+        plot.margin = margin(0, 0, 0, 3, "pt"),
+        strip.text = element_text(size = 12, colour = "black"),
+        axis.text = element_text(size = 10, colour = "black")) +
+  labs(x = NULL, y = NULL)
+
+```

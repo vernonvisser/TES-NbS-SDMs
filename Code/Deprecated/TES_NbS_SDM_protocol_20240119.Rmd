@@ -1,0 +1,1282 @@
+---
+title: "TES NbS Species Distribution Modelling Protocol"
+author: "Vernon Visser"
+date: '2022-08-16'
+output: html_document
+editor_options: 
+  markdown: 
+    wrap: sentence
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Useful references
+
+Check these out:
+
+Daru et al. 2021.
+
+Carlson et al. 2022.
+
+https://esajournals.onlinelibrary.wiley.com/doi/full/10.1002/ecs2.4017
+
+## Initial setup
+
+```{r, eval=F, echo=T, tidy=T, warning=F, message=F}
+# Create folders for storing code outputs
+dir.create("Data/")
+dir.create("Data/Spatial/")
+dir.create("Output/")
+
+#pacman allows easy load/install of packages 
+if(!"pacman" %in% installed.packages()) install.packages("pacman")
+
+#Load (and install) packages
+pacman::p_load(tidyverse, raster, dismo, terra)
+
+```
+
+## Environmental predictor data
+
+```{r, eval=F, echo=T, tidy=T, warning=F, message=F}
+# Get environmental layers
+
+#----------------------------------------------------------
+# CORDEX annual means
+#----------------------------------------------------------
+
+# GCM names
+gcms = c("CCCma-CanESM2",
+         "CNRM-CERFACS-CNRM-CM5",
+         "ICHEC-EC-EARTH",
+         "MOHC-HadGEM2-ES",
+         "MPI-M-MPI-ESM-LR",
+         "IPSL-IPSL-CM5A-LR",
+         "MIROC-MIROC5")
+
+# Get lists of climate layers for each climate scenario
+# Baseline
+clim_files_ann_bsl_rcp45 = list.files("Data/Spatial/Nbs-climate-data/rcp45-bsl/ann/")
+clim_files_ann_bsl_rcp45 = clim_files_ann_bsl_rcp45[grep(".nc",clim_files_ann_bsl_rcp45)] #Keep only .nc files
+clim_files_ann_bsl_rcp85 = list.files("Data/Spatial/Nbs-climate-data/rcp85-bsl/ann/")
+clim_files_ann_bsl_rcp85 = clim_files_ann_bsl_rcp85[grep(".nc",clim_files_ann_bsl_rcp85)] #Keep only .nc files
+# +1.5 deg
+clim_files_ann_gwl1.5_rcp45 = list.files("Data/Spatial/Nbs-climate-data/rcp45-gwl1.5/ann/")
+clim_files_ann_gwl1.5_rcp45 = clim_files_ann_gwl1.5_rcp45[grep(".nc",clim_files_ann_gwl1.5_rcp45)] #Keep only .nc files
+clim_files_ann_gwl1.5_rcp85 = list.files("Data/Spatial/Nbs-climate-data/rcp85-gwl1.5/ann/")
+clim_files_ann_gwl1.5_rcp85 = clim_files_ann_gwl1.5_rcp85[grep(".nc",clim_files_ann_gwl1.5_rcp85)] #Keep only .nc files
+# +2 deg
+clim_files_ann_gwl2.0_rcp45 = list.files("Data/Spatial/Nbs-climate-data/rcp45-gwl2.0/ann/")
+clim_files_ann_gwl2.0_rcp45 = clim_files_ann_gwl2.0_rcp45[grep(".nc",clim_files_ann_gwl2.0_rcp45)] #Keep only .nc files
+clim_files_ann_gwl2.0_rcp85 = list.files("Data/Spatial/Nbs-climate-data/rcp85-gwl2.0/ann/")
+clim_files_ann_gwl2.0_rcp85 = clim_files_ann_gwl2.0_rcp85[grep(".nc",clim_files_ann_gwl2.0_rcp85)] #Keep only .nc files
+# +4 deg
+clim_files_ann_gwl4.0_rcp85 = list.files("Data/Spatial/Nbs-climate-data/rcp85-gwl4.0/ann/")
+clim_files_ann_gwl4.0_rcp85 = clim_files_ann_gwl4.0_rcp85[grep(".nc",clim_files_ann_gwl4.0_rcp85)] #Keep only .nc files
+
+
+# Function to create raster stacks for each GCM and RCP scenario
+gcm_stack_fn = function(rcp, period, ann_or_mth, gcm_num){
+  #rcp = 45 or 85
+  #period = one of "bsl", "gwl1.5", "gwl2.0", "gwl4.0"
+  #ann_or_mth = 'ann' for annual raster and 'mth' for monthly rasters
+  #gcm_num corresponds to position of GCM names in "gcms" object
+  rast_stack = rast(
+    paste0("Data/Spatial/Nbs-climate-data/rcp",rcp,"-",period,"/",ann_or_mth,"/",
+         eval(parse(text=paste0("clim_files_",ann_or_mth,"_",
+         period,"_rcp",rcp,"[grep(gcms[gcm_num],clim_files_",ann_or_mth,"_",period,"_rcp",rcp,")]"))))
+    )
+  return(rast_stack)
+} 
+
+# Get raster stacks for each GCM and RCP scenario
+for(p in c("bsl","gwl1.5","gwl2.0","gwl4.0")){
+  for(r in c("45","85")){
+    for(g in 1:7){
+      try({
+        eval(parse(text = 
+                     paste0(
+                       "env_stack_ann_rcp",r,"_",p,"_gcm",g,"= gcm_stack_fn(rcp =",r,", period ='",p,"', ann_or_mth = 'ann', gcm_num =",g,")"
+                       )
+        ))
+      })
+    }
+  }
+}
+
+# List of available raster stacks
+env_stacks = ls() %>%
+  str_subset("env_stack_ann_rcp")
+
+
+#--------------------------------------------------------------
+# CORDEX monthly means - used for calculating bioclim variables
+#--------------------------------------------------------------
+# Get list of climate layers
+# Baseline
+clim_files_mth_bsl_rcp45 = list.files("Data/Spatial/Nbs-climate-data/rcp45-bsl/mth/")
+clim_files_mth_bsl_rcp45 = clim_files_mth_bsl_rcp45[grep(".nc",clim_files_mth_bsl_rcp45)] #Keep only .nc files
+clim_files_mth_bsl_rcp85 = list.files("Data/Spatial/Nbs-climate-data/rcp85-bsl/mth/")
+clim_files_mth_bsl_rcp85 = clim_files_mth_bsl_rcp85[grep(".nc",clim_files_mth_bsl_rcp85)] #Keep only .nc files
+# +2 deg
+clim_files_mth_gwl2.0_rcp45 = list.files("Data/Spatial/Nbs-climate-data/rcp45-gwl2.0/mth/")
+clim_files_mth_gwl2.0_rcp45 =  clim_files_mth_gwl2.0_rcp45[grep(".nc",clim_files_mth_gwl2.0_rcp45)] #Keep only .nc files
+clim_files_mth_gwl2.0_rcp85 = list.files("Data/Spatial/Nbs-climate-data/rcp85-gwl2.0/mth/")
+clim_files_mth_gwl2.0_rcp85 = clim_files_mth_gwl2.0_rcp85[grep(".nc",clim_files_mth_gwl2.0_rcp85)] #Keep only .nc files
+# +4 deg
+clim_files_mth_gwl4.0_rcp85 = list.files("Data/Spatial/Nbs-climate-data/rcp85-gwl4.0/mth/")
+clim_files_mth_gwl4.0_rcp85 = clim_files_mth_gwl4.0_rcp85[grep(".nc",clim_files_mth_mth_gwl4.0_rcp85)] #Keep only .nc files
+
+
+# Get raster stacks for each GCM and RCP scenario
+for(p in c("bsl","gwl1.5","gwl2.0","gwl4.0")){
+  for(r in c("45","85")){
+    for(g in 1:7){
+      try({
+        eval(parse(text = 
+                     paste0(
+                       "env_stack_mth_rcp",r,"_",p,"_gcm",g,"= gcm_stack_fn(rcp =",r,", period ='",p,"', ann_or_mth = 'mth', gcm_num =",g,")"
+                       )
+        ))
+      })
+    }
+  }
+}
+
+
+# List of available monthly raster stacks
+env_mth_stacks = ls() %>%
+  str_subset("env_stack_mth")
+
+
+# Calculate Bioclim variables using biovars function from dismo
+for(p in c("bsl","gwl1.5","gwl2.0","gwl4.0")){
+  for(r in c("45","85")){
+    for(g in 1:7){
+      try({
+        eval(parse(text = 
+                     paste0(
+                       "rst = env_stack_mth_rcp",r,"_",p,"_gcm",g
+                       )
+                   ))
+          # Get separate stacks for rainfall, tmin and tmax         
+          stack_rain = stack(rst[[grep('Rainf',names(rst))]])
+          stack_tmin = stack(rst[[grep('Tairmin',names(rst))]])
+          stack_tmax = stack(rst[[grep('Tairmax',names(rst))]])
+          # Calculate bioclim rasters
+          eval(parse(text = 
+                     paste0(
+                       "bio_stack_rcp",r,"_",p,"_gcm",g," = biovars(stack_rain, stack_tmin, stack_tmax)"
+                     )
+        ))
+          rm(stack_rain, stack_tmin, stack_tmax)
+      })
+    }
+  }
+}
+
+
+# List of available bioclim raster stacks
+bio_stacks = ls() %>%
+  str_subset("bio_stack")
+
+
+#----------------------------------------------------------
+# SoilGrids
+#----------------------------------------------------------
+# SoilGrids soil variables (calculated for top 4 soil layers in Google Earth Engine) at 1 km resolution
+# https://code.earthengine.google.com/8aae3e37480cdb40be8ff96256211db8
+# Merge E & W hemisphere rasters exported from Google Earth Engine
+proj_dirs = list.dirs(recursive = F)
+if(!"Data/Spatial/SoilGrids/" %in% proj_dirs){dir.create("Data/Spatial/SoilGrids/")}
+# pH
+# download.file("https://www.dropbox.com/s/arxiuc313b5mdry/SoilGrids_ph_E.tif?raw=1", "Data/Spatial/SoilGrids_ph_E.tif", mode = "wb")
+# download.file("https://www.dropbox.com/s/gtrumaf7f5ojasg/SoilGrids_ph_W.tif?raw=1", "Data/Spatial/SoilGrids_ph_W.tif", mode = "wb")
+# phE = raster("Data/Spatial/SoilGrids_ph_E.tif")
+# phW = raster("Data/Spatial/SoilGrids_ph_W.tif")
+# soil_ph = merge(phE, phW, filename = "Data/Spatial/SoilGrids/SoilGrids_ph.tif")
+# 
+# #Clay
+# download.file("https://www.dropbox.com/s/2d2dk59lye4px4w/SoilGrids_clay_E.tif?raw=1", "Data/Spatial/SoilGrids_clay_E.tif", mode = "wb")
+# download.file("https://www.dropbox.com/s/4xd95j4th3cgxdh/SoilGrids_clay_W.tif?raw=1", "Data/Spatial/SoilGrids_clay_W.tif", mode = "wb")
+# clayE = raster("Data/Spatial/SoilGrids_clay_E.tif")
+# clayW = raster('Data/Spatial/SoilGrids_clay_W.tif')
+# soil_clay = merge(clayE, clayW, filename='Data/Spatial/SoilGrids/SoilGrids_clay.tif')
+# 
+# #Silt
+# download.file("https://www.dropbox.com/s/btwoui31vva5huz/SoilGrids_silt_E.tif?raw=1", "Data/Spatial/SoilGrids_silt_E.tif", mode = "wb")
+# download.file("https://www.dropbox.com/s/w1v432m6mwg5f8b/SoilGrids_silt_W.tif?raw=1", "Data/Spatial/SoilGrids_silt_W.tif", mode = "wb")
+# siltE = raster("Data/Spatial/SoilGrids_silt_E.tif")
+# siltW = raster("Data/Spatial/SoilGrids_silt_W.tif")
+# soil_silt = merge(siltE, siltW, filename = "Data/Spatial/SoilGrids/SoilGrids_silt.tif")
+# 
+# #Bulk density
+# download.file("https://www.dropbox.com/s/8nzl58ghg5nqqwv/SoilGrids_bd_E.tif?raw=1", "Data/Spatial/SoilGrids_bd_E.tif", mode = "wb")
+# download.file("https://www.dropbox.com/s/6bsthb055b69qgk/SoilGrids_bd_W.tif?raw=1", "Data/Spatial/SoilGrids_bd_W.tif", mode = "wb")
+# bdE = raster("Data/Spatial/SoilGrids_bd_E.tif")
+# bdW = raster("Data/Spatial/SoilGrids_bd_W.tif")
+# soil_bd = merge(bdE, bdW, filename="Data/Spatial/SoilGrids/SoilGrids_bd.tif")
+
+# Resample to resolution of other environmental rasters
+soil_ph = rast("Data/Spatial/SoilGrids/SoilGrids_ph.tif")
+soil_ph = resample(soil_ph, env_stack_rcp45_bsl_gcm1, filename='Data/Spatial/SoilGrids/soil_ph_CORDEX.tif', overwrite = T)
+soil_clay = rast("Data/Spatial/SoilGrids/SoilGrids_clay.tif")
+soil_clay = resample(soil_clay, env_stack_rcp45_bsl_gcm1, filename='Data/Spatial/SoilGrids/soil_clay_CORDEX.tif', overwrite = T)
+soil_silt = rast("Data/Spatial/SoilGrids/SoilGrids_silt.tif")
+soil_silt = resample(soil_silt, env_stack_rcp45_bsl_gcm1, filename='Data/Spatial/SoilGrids/soil_silt_CORDEX.tif', overwrite = T)
+soil_bd = rast("Data/Spatial/SoilGrids/SoilGrids_bd.tif")
+soil_bd = resample(soil_bd, env_stack_rcp45_bsl_gcm1, filename='Data/Spatial/SoilGrids/soil_bd_CORDEX.tif', overwrite = T)
+
+# Add to raster stacks
+add_soil_fn = function(stack_name){
+  soil_stack = rast(c('Data/Spatial/SoilGrids/soil_ph_CORDEX.tif', 'Data/Spatial/SoilGrids/soil_clay_CORDEX.tif', 'Data/Spatial/SoilGrids/soil_silt_CORDEX.tif', 'Data/Spatial/SoilGrids/soil_bd_CORDEX.tif'))
+  new_stack = rast(list(stack_name, soil_stack))
+  return(new_stack)
+}
+
+
+soil_stack = rast(c('Data/Spatial/SoilGrids/soil_ph_CORDEX.tif', 'Data/Spatial/SoilGrids/soil_clay_CORDEX.tif', 'Data/Spatial/SoilGrids/soil_silt_CORDEX.tif', 'Data/Spatial/SoilGrids/soil_bd_CORDEX.tif'))
+
+
+# Join bioclim variables with raw CORDEX climate variables and soil variables
+for(b in 1:length(bio_stacks)){
+  rcp_period_gcm = str_split_i(bio_stacks[b], 'bio_stack_', 2) #Get name of stack
+  #Join stacks
+  eval(parse(text = paste0(
+    "env_stack_",rcp_period_gcm," = rast(list(env_stack_ann_",rcp_period_gcm,", rast(bio_stack_",rcp_period_gcm,"), soil_stack))"
+  )))
+  # Write stack to file
+  eval(parse(text = paste0(
+    "writeRaster(env_stack_",rcp_period_gcm," , 'Output/Predictors/env_stack_",rcp_period_gcm,".tif', overwrite = T)"
+  )))
+}
+
+
+
+
+
+
+
+# Create raster with common NA cells across all rasters
+rastNA = env_stack_bsl1
+rastNA[!is.na(rastNA)] = 0 #Change all non-NA pixels to 0
+rastNA = terra::app(rastNA, mean, na.rm = F) #Calculate the "mean" of each pixel across all rasters (will be 0 for non-NA pixels and NA for any pixel that is NA for any of the rasters)
+plot(rastNA)
+#Now change non-NA values to "ID values" for identifying duplicate occurrences among raster pixels
+rastNA[!is.na(rastNA)] = 1:ncell(rastNA[!is.na(rastNA)]) #Assign each pixel a unique number ID
+writeRaster(rastNA, "Output/rastNA.tif", overwrite = T)
+
+```
+
+## Occurrence data download and cleaning
+# Ocurrence data download from GBIF
+```{r echo=F, message=FALSE, warning=FALSE, results="hide", error=F}
+user = "vervis" # GBIF user name
+pwd = "9krZQ5gFYeH!bzA" # GBIF password
+email = "vervis@gmail.com" # Your email
+```
+
+```{r, echo=T, tidy=T, warning=F, results="hide", message=F}
+library(rgbif)
+
+# Set up your username etc., which will be needed later
+# user = "" # GBIF user name
+# pwd = "" # GBIF password
+# email = "" # Your email
+
+#Get species list
+sppList = read.csv("Output/Species_list/Combined_list.csv")
+sppList$genus = unlist(lapply(strsplit(sppList$name, split = " "), "[", 1))
+sppList$spEpithet = unlist(lapply(strsplit(sppList$name, split = " "), "[", 2))
+
+# Get GBIF species keys
+gbif_species_keys = sppList %>%
+  pull("name") %>%
+  name_backbone_checklist()  %>% # Match to backbone
+  filter(!matchType == "NONE") %>% # Get only matched names
+  pull(usageKey) # Get the gbif specieskeys
+
+# Create GBIF download using matched gbif_species_keys from above 
+downloadSetup = occ_download(
+  pred_in("speciesKey", gbif_species_keys),
+  pred_in("basisOfRecord", c('PRESERVED_SPECIMEN','HUMAN_OBSERVATION','OBSERVATION','MACHINE_OBSERVATION')),
+  pred("hasCoordinate", TRUE),
+  pred("hasGeospatialIssue", FALSE),
+  pred_gte("year", 1950),
+  format = "SIMPLE_CSV",
+  user = user,pwd = pwd,email = email
+)
+
+# We can now look at the download key
+downloadSetup
+
+# Save citation
+writeLines(attr(downloadSetup, "citation"), "Data/GBIF/GBIF_download_citation.txt")
+  
+# Take a look and see if our download is ready and see metadata associated with it
+occ_download_meta(key = "0142651-230224095556074")
+
+# Download the dataset from GBIF to a folder you choose
+occurrences = occ_download_get(key = "0142651-230224095556074", path = "Data/GBIF/", overwrite = TRUE) 
+
+# Unzip the downloaded data
+unzip("Data/GBIF/0142651-230224095556074.zip", exdir="Data/GBIF/")
+```
+
+# GBIF occurrence data splitting into separate files per species
+```{r, echo=T, tidy=T, warning=F, results="hide", message=F}
+library(LaF)
+
+# Get column names of the GBIF download file
+hdr = scan('Data/GBIF/0142651-230224095556074.csv', sep='\t', what='character', skip=0, nlines=1, fill=T)
+
+#Create new file with " replaced by '
+#Open the input and output files
+conin <- file('Data/GBIF/0142651-230224095556074.csv', "rt")
+conout <- file("Data/GBIF/GBIFdata.csv", "wt")
+# we will be reading blocks of data: number of lines read:
+blocksize <- 1E6
+while(TRUE) {
+  lines <- readLines(conin, n=blocksize)
+  # replace '"' by '', using fixed=TRUE is much faster
+  lines <- gsub('\"', '', lines, fixed=TRUE)
+  # write the lines without the '"' to the output connection
+  writeLines(lines, conout)
+  # test to see if we have reached the end of the file; if so quit loop
+  if (length(lines) < blocksize) break;
+}
+close(conin)
+close(conout)
+
+# Use LaF to open connection to GBIF download file
+# Check a few lines
+scan('Data/GBIF/0142651-230224095556074.csv', sep='\t', what='character', skip=1237, nlines=1, fill=T, quote = "")
+scan('Data/GBIF/GBIFdata.csv', sep='\t', what='character', skip=2, nlines=1, fill=T, quote = "")
+# Open us LaF
+datlaf = laf_open_csv('Data/GBIF/GBIFdata.csv', 
+                      column_types = c('string','string','string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string','string',
+                                       'string','string','string','string','string','string','string','string','string',
+                                       'string'),
+                      column_names=hdr,
+                      sep='\t', skip=1, ignore_failed_conversion=T)
+
+#Loop to read in data from GBIFdata.csv and write to separate files for each species
+sub = 1
+while(TRUE){
+  print(sub)
+  #Read in subset of the GBIF file
+  subDat = datlaf[c(1+c(sub-1)*50000):c(sub*50000),c(1,10,13,16,17,22,23,24,33,36,50)]
+  sub = sub + 1
+  #Test to see if there are any remaining rows, else end loop
+  if (nrow(subDat)==0) break;
+  #Get vector of unique species names
+  spp = unique(subDat$species)
+  #Split into genera and species epithets
+  genera = unname(unlist(sapply(spp, function(x) lapply(strsplit(as.character(x), split=' '),'[',1))))
+  spEpithets = unname(unlist(sapply(spp, function(x) lapply(strsplit(as.character(x), split=' '),'[',2))))
+  
+  #Get list of CSVs already written for species
+  sppFiles = list.files("Data/GBIF/GBIF_species")
+  
+  #Loop through species and write data to CSV for each species
+  for(s in 1:length(spp)){
+    spFileName = paste0(genera[s],"_",spEpithets[s],".csv")
+    spDat = subDat[subDat$species==spp[s],]
+    if(spFileName%in%sppFiles){
+      write.table(spDat, paste0("Data/GBIF/GBIF_species/",spFileName), 
+                  sep = ",", col.names = !file.exists(paste0("Data/GBIF/GBIF_species/",spFileName)), 
+                  append = T, row.names=F)
+    } else {
+      write.csv(spDat, paste0("Data/GBIF/GBIF_species/",spFileName), row.names=F) 
+    }
+  }
+}
+```
+
+
+# Occurrence data cleaning
+```{r, echo=T, tidy=T, warning=F, results="hide", message=F}
+library(CoordinateCleaner)
+library(countrycode)
+library(biogeo)
+library(rnaturalearth)
+
+# Create ID raster for identifying duplicate points within pixels
+envNA = raster("Data/Spatial/rastNA.tif")
+rastID = envNA
+rastID[!is.na(rastID)] = 1:ncell(rastID[!is.na(rastID)])
+
+# Get list of species files
+spp_files = list.files("Data/GBIF/GBIF_species/")
+spp_files = spp_files[spp_files!="NA_NA"]
+
+# Get shapefile for countries and urban areas fron naturalearth
+ne_download(
+  scale = 50,
+  type = "countries",
+  destdir = "Data/Spatial/"
+)
+shp_countries = shapefile("Data/Spatial/ne_50m_admin_0_countries.shp")
+names(shp_countries)[names(shp_countries)=="ISO_A3"] = "iso_a3"
+ne_download(
+  scale = 50,
+  type = "urban_areas",
+  destdir = "Data/Spatial/"
+)
+shp_urban = shapefile("Data/Spatial/ne_50m_urban_areas.shp")
+
+# Create list to store the number of occurrences for each species
+summ_occ_cleaned = list()
+
+# Loop through species
+for(sp in 1:length(spp_files)){ 
+  print(sp)
+  # Read in occurrences
+  occ_sp = read.csv(paste0("Data/GBIF/GBIF_species/",spp_files[sp]))
+
+  if(nrow(occ_sp)>20){
+    # Rename lon and lat
+  occ_sp = occ_sp %>% rename(lon = decimalLongitude, lat = decimalLatitude)
+
+  # Points with zero coordinates, zero latitude and longitude
+  occ_sp = occ_sp %>% filter(lon!=0 & lat!=0)
+
+  # Points in the sea
+  if(nrow(occ_sp)>0){
+    occNA = extract(envNA, cbind(occ_sp$lon, occ_sp$lat))
+    occ_sp = occ_sp[!is.na(occNA),]
+  }
+  
+  # Set up data for cleaning using CoordinateCleaner
+  if(nrow(occ_sp)>0){
+    if(any(is.na(occ_sp$countryCode))){
+      occ_sp$countryCode[is.na(occ_sp$countryCode)] = "NAM" 
+    } else {
+      occ_sp$countryCode =  countrycode(occ_sp$countryCode, origin =  'iso2c', destination = 'iso3c') #Change country code to ISO3 format
+    }
+  }
+  
+  if(nrow(occ_sp)>0){
+    try({
+      occ_sp_clean = clean_coordinates(x = occ_sp, lon = "lon", lat = "lat",
+                               countries = "countryCode", 
+                               species = "species",
+                               tests = c("capitals", "centroids", "countries", 
+                                         "equal", "gbif", "institutions", "urban"),
+                               country_ref = shp_countries,
+                               urban_ref = shp_urban)
+    # summary(occ_sp_clean)
+    })
+    if(exists("occ_sp_clean")){
+      # Remove equal lat and lon, points in capital cities, centroids, urban areas and points at herbaria/institutions
+    occ_sp_clean = occ_sp_clean %>% filter(.equ, .cap, .cen, .urb, .inst)
+    } else {
+      occ_sp_clean = clean_coordinates(x = occ_sp, lon = "lon", lat = "lat",
+                               countries = "countryCode", 
+                               species = "species",
+                               tests = c("capitals", "centroids", "countries", 
+                                         "equal", "gbif", "institutions"),
+                               country_ref = shp_countries,
+                               urban_ref = shp_urban)
+      occ_sp_clean = occ_sp_clean %>% filter(.equ, .cap, .cen, .inst)
+    }
+  } else {
+    occ_sp_clean = occ_sp
+  }
+  
+  # Remove records older than 1950
+  if(nrow(occ_sp_clean)>0){
+    occ_sp_clean = occ_sp_clean %>% filter(year > 1950)
+  }
+  
+  # Remove records with coordinate uncertainty larger than half environmental raster pixel size (10 arcmin) = 10*1.86/2 = 9.3 km ~ 10 km
+  if(nrow(occ_sp_clean)>0){
+    occ_sp_clean = occ_sp_clean %>% filter(coordinateUncertaintyInMeters < 10000 | is.na(coordinateUncertaintyInMeters))
+  }
+  
+  # Check for rounding of coordinates
+  if(nrow(occ_sp_clean)>0){
+    occ_sp_coord_round = precisioncheck(occ_sp_clean, x = "lon", y = "lat", s=10, e=30)
+  occ_sp_clean = occ_sp_coord_round %>% 
+    filter(p10m==0 & p15m==0 & p20m==0 & p25m==0 & p30m==0)
+  
+  # Duplicate points
+  dups = terra::extract(rastID, cbind(occ_sp_clean$lon, occ_sp_clean$lat))
+  occ_sp_clean = occ_sp_clean[!duplicated(dups),]
+  }
+  
+  
+  # Select only necessary columns for species of interest
+  occ_sp_write = occ_sp_clean %>%
+    dplyr::select(lon, lat, species, gbifID, locality, countryCode, coordinateUncertaintyInMeters, year, basisOfRecord, issue)
+  rm(occ_sp_clean)
+  
+  # Write to CSV
+  if(nrow(occ_sp_write)>0){
+    write.csv(occ_sp_write, paste0("Output/GBIF_cleaned/",spp_files[sp]), row.names = F)
+    }
+  
+  # Write summary of number of occurrences
+  summ_occ_cleaned[[sp]] = data.frame(spp_file = spp_files[sp], num_occ = nrow(occ_sp_write))
+  summ_occ_cleaned_df = as.data.frame(do.call(rbind, summ_occ_cleaned))
+  
+  #Write to CSV
+  write.csv(summ_occ_cleaned_df, "Output/Summary_occurrences_cleaning.csv", row.names = F)
+  
+  } else {
+  # Write summary of number of occurrences
+  summ_occ_cleaned[[sp]] = data.frame(spp_file = spp_files[sp], num_occ = nrow(occ_sp))
+  summ_occ_cleaned_df = as.data.frame(do.call(rbind, summ_occ_cleaned))
+  
+  #Write to CSV
+  write.csv(summ_occ_cleaned_df, "Output/Summary_occurrences_cleaning.csv", row.names = F)
+  }
+  
+}
+
+
+```
+
+# Occurrence data - get counts within study region
+```{r, echo=F, tidy=T, warning=F, results="hide", message=F}
+library(dplyr)
+library(terra)
+
+# Get list of species files
+spp_files = list.files("Output/GBIF_cleaned/")
+
+# Read in summary of occurrence counts
+summ_occ_cleaned_df = read.csv("Output/Summary_occurrences_cleaning.csv")
+names(summ_occ_cleaned_df)
+summ_occ_cleaned_df$num_occ_sregion = NA # New column for storing counts in study region
+
+# Read in an environmental raster to get study region
+rast_sregion = rast("Data/Spatial/sdm_rcp85_v3/bsl/huss_day_CCCma-CanRCM4.r2_historical-rcp85_CCCma-CanESM2.r1i1p1_AFR-44_19510101-20991231_bc_qdm_bsl.nc")
+
+# Loop through species
+for(sp in 1:length(spp_files)){
+  
+  print(sp)
+  
+  # Read in species occurrences
+  occ_sp = read.csv(paste0("Output/GBIF_cleaned/",spp_files[sp]))
+  
+  # Extract values from environmental raster for occurrences
+  occ_sp$in_sregion = terra::extract(rast_sregion, cbind(occ_sp$lon, occ_sp$lat))
+  occ_sp$in_sregion = ifelse(!is.na(occ_sp$in_sregion), 1, 0)
+  
+  # Calculate count of occurrences in the study region and add to the summary
+  summ_occ_cleaned_df$num_occ_sregion[summ_occ_cleaned_df$spp_file==spp_files[sp]] = length(occ_sp$in_sregion[occ_sp$in_sregion==1])
+}
+
+# Write to CSV
+write.csv(summ_occ_cleaned_df, "Output/Summary_occurrences_cleaning.csv", row.names = F)
+
+# Get count of species with enough occurrences (>20)
+summ_occ_cleaned_df %>%
+  filter(!is.na(num_occ_sregion) & num_occ_sregion>20) %>%
+  summarise(num_spp = n())
+
+```
+
+## Model domain extent
+
+We developed SDMs using occurrence data from both of species native and invaded ranges (Supplementary Data 1 and 2) in order to avoid underestimating a species' entire niches, because alien terrestrial animals can occupy novel realised niches in new ranges64,65,66.
+<https://www.nature.com/articles/s41467-020-16719-2>
+
+Hill, M. P., Gallardo, B.
+& Terblanche, J. S. A global assessment of climatic niche shifts and human influence in insect invasions.
+Glob.
+Ecol.
+Biogeogr.
+26, 679--689 (2017).
+
+Early, R.
+& Sax, D. F. Climatic niche shifts between species' native and naturalized ranges raise concern for ecological forecasts during invasions and climate change.
+Glob.
+Ecol.
+Biogeogr.
+23, 1356--1365 (2014).
+
+Li, Y. M., Liu, X., Li, X. P., Petitpierre, B.
+& Guisan, A. Residence time, expansion toward the equator in the invaded range and native range size matter to climatic niche shifts in non-native species.
+Glob.
+Ecol.
+Biogeogr.
+23, 1094--1104 (2014).
+
+```{r eval=F, echo=F, message=FALSE, warning=FALSE, tidy=T}
+######################################################################
+# Creating a "bias grid" for background sampling
+######################################################################
+
+# Read in summary of occurrence counts
+summ_occ_cleaned_df = read.csv("Output/Summary_occurrences_cleaning.csv")
+
+# Get list of species with enough occurrences (>20)
+spp_maxent = summ_occ_cleaned_df %>%
+  filter(!is.na(num_occ_sregion) & num_occ_sregion>20)
+
+#Read in ID raster
+rastNA = rast("Output/rastNA.tif")
+
+# Get background grid weighted by number of occurrences of all taxa
+#------------------------------------------------------------------
+# Make a raster of zeroes that will become the weighted grid to sample background points
+rast_back = rastNA
+rast_back[!is.na(rast_back)] = 0
+# Loop through species files and get counts per pixel
+for(sp in 1:nrow(spp_maxent)){
+  # Read in species occurrence file
+  sp_occ = read.csv(paste0("Output/GBIF_cleaned/",spp_maxent$spp_file[sp]))
+  # Get the cell index for each point and make a table
+  count_occs_rast = table(terra::cellFromXY(rast_back, cbind(sp_occ$lon, sp_occ$lat)))
+  # Fill in the raster with the counts from the cell index
+  rast_back[as.numeric(names(count_occs_rast))] = rast_back[as.numeric(names(count_occs_rast))] + as.numeric(count_occs_rast)
+}
+
+# Mask out NA cells
+rast_back = mask(rast_back, mask = rastNA)
+plot(rast_back)     
+
+# Write raster
+writeRaster(rast_back, "Output/rast_back.tif", overwrite = T)
+
+```
+
+
+## Species distribution modelling using MaxEnt
+
+```{r eval=F, echo=F, message=FALSE, warning=FALSE, tidy=T}
+#Load (and install) packages
+pacman::p_load(tidyverse, terra, sf, enmSdmX, covsel, blockCV, 
+               ggpubr, maps, dismo, cowplot, rmaxent, radiant.data)
+
+######################################################################
+# Maxent modelling
+######################################################################
+#---------------------------------------------------------
+#Presence data organisation
+#---------------------------------------------------------
+
+# Read in summary of occurrence counts
+summ_occ_cleaned_df = read.csv("Output/Summary_occurrences_cleaning.csv")
+
+# Get list of species with enough occurrences (>20)
+spp_maxent = summ_occ_cleaned_df %>%
+  filter(!is.na(num_occ_sregion) & num_occ_sregion>20)
+
+# Get species names (and not file names)
+spp_maxent$species = unlist(strsplit(spp_maxent$spp_file, split = ".csv"))
+
+#Read in ID raster
+rastNA = rast("Output/rastNA.tif")
+
+#Read in weighted grid raster
+rast_back = rast("Output/rast_back.tif")
+
+#Get prepPara function for setting maxent parameters
+#Read in from GitHub
+# devtools::source_url("https://raw.githubusercontent.com/shandongfx/nimbios_enm/master/Appendix2_prepPara.R")
+#OR read from saved R file
+source("Code/prepPara.R")
+
+reg_params = seq(0,5,1) #Sequence of regularisation parameters to test in Maxent
+#https://onlinelibrary.wiley.com/doi/full/10.1111/geb.13639 c(0.5,1,2,3,4)
+#https://peerj.com/articles/13337/ seq(1,5,1)
+feats = c("LQP") #Maxent features to use
+
+results_list = list() #List for storing results
+
+gcms = c("CCCma-CanESM2",
+         "CNRM-CERFACS-CNRM-CM5",
+         "MOHC-HadGEM2-ES",
+         "ICHEC-EC-EARTH",
+         "CMPI-M-MPI-ESM-LR",
+         "IPSL-IPSL-CM5A-LR",
+         "MIROC-MIROC5")
+
+for(sp in 820:900){ #nrow(spp_maxent)
+  for(gcm in 1){ #:length(gcms)
+  
+    # Read in GCM stacks
+    env_stack = rast(paste0("Output/Predictors/env_stack_bsl",gcm,"_soil.tif"))
+    env_stack = terra::mask(env_stack, rastNA)
+    env_stack_1.5 = rast(paste0("Output/Predictors/env_stack_1.5deg",gcm,"_soil.tif"))
+    env_stack_1.5 = terra::mask(env_stack_1.5, rastNA)
+    env_stack_2.0 = rast(paste0("Output/Predictors/env_stack_2.0deg",gcm,"_soil.tif"))
+    env_stack_2.0 = terra::mask(env_stack_2.0, rastNA)
+    env_stack_4.0 = rast(paste0("Output/Predictors/env_stack_4.0deg",gcm,"_soil.tif"))
+    env_stack_4.0 = terra::mask(env_stack_4.0, rastNA)
+  
+    #Get original names of species
+    sp_name = spp_maxent$species[sp]
+    print(paste0("species = ",sp_name))
+  
+    #Get species occurrence data
+    pres = read.csv(paste0("Output/GBIF_cleaned/",spp_maxent$spp_file[sp]))
+    
+    #Check that there are not duplicate occurrences in the same raster pixels
+    pres_ids = terra::extract(rastNA, cbind(pres$lon, pres$lat)) #Extract IDs for occurrences
+    # summary(duplicated(pres_ids))
+    pres = pres[!duplicated(pres_ids) & !is.na(pres_ids),] 
+    
+    #Create sf object from pres
+    pres_sf = st_as_sf(x = pres,
+                       coords = c("lon", "lat"),
+                       crs = crs(env_stack)) 
+  
+    #---------------------------------------------------------
+    #Some initialisation stuff
+    #---------------------------------------------------------
+  
+    #Create output directory for Maxent models
+    if(!"Output/Maxent_models" %in% list.dirs("Output/")){dir.create("Output/Maxent_models/")}
+    outputDir = paste0('Output/Maxent_models/',spp_maxent$species[sp])
+    if(!file.exists(outputDir)){ dir.create(outputDir, showWarnings = FALSE, recursive = T) }
+  
+    #Create name of results output files
+    results_folds_file = paste0(outputDir,"/SDM_folds_results.csv")
+    results_file = paste0(outputDir,"/SDM_results.csv")
+  
+    #-----------------------------------------------------------------     # Get background points
+    #-----------------------------------------------------------------
+    # Create 500 km circular buffers around presence localities for sampling background points
+    if(gcm==1){
+      sf_use_s2(FALSE) #Prevents getting an error
+    buffs = sf::st_buffer(pres_sf, dist = 500/1.86/60)
+    # Merge all buffer circles into one shapefile layer
+    buffs = st_union(buffs)
+    buffs = vect(buffs)
+    buffs$ID = as.character(1)
+    # Convert shapefile to raster
+    buffs_rast = rasterize(buffs, y = rastNA, field = "ID", fun = 'sum')
+    
+    # Mask rast_back to background extent
+    rast_back_sp = terra::mask(rast_back, buffs_rast)
+    
+    #Mask out pixels for which species of interest occurs in
+    #Get the cell index for each occurrence record of the species of interest and make a table
+    count_pres_rast = table(cellFromXY(rast_back_sp, cbind(pres$lon, pres$lat)))
+    #Make cells NA in which presences occur
+    rast_back_sp[as.numeric(names(count_pres_rast))] = NA
+  
+    #Get weighted sample of 30,000 background points from within weighted grid
+    set.seed(1)
+    backs_xy = as.data.frame(sampleRast(rast_back_sp, n = 50000, prob = T)) #Sample extra because it also samples NA cells
+    backs_env = terra::extract(env_stack, cbind(backs_xy$x, backs_xy$y))
+    backs_xy = bind_cols(backs_xy, backs_env)
+    summary(backs_xy)
+    
+    #Remove NAs and extra background points
+    backs_xy = na.omit(backs_xy)
+    backs_xy = backs_xy[sample(nrow(backs_xy), size = 30000, replace = F),]
+    backs_xy = backs_xy %>% dplyr::select(x, y)
+  
+    #Plot background points (if wanted)
+    # ggplot(backs_xy, aes(x, y)) + geom_point()
+    
+    #Write background points as CSV
+    write.csv(backs_xy, paste0(outputDir,"/backs_xy.csv"), row.names = F)
+    
+    } #End if(gcm==1)
+
+    # Mask environmental layers to background extent
+    env_stack_buff = terra::mask(env_stack, buffs_rast)
+    env_stack_1.5_buff = terra::mask(env_stack_1.5, buffs_rast)
+    env_stack_2.0_buff = terra::mask(env_stack_2.0, buffs_rast)
+    env_stack_4.0_buff = terra::mask(env_stack_4.0, buffs_rast)
+  
+    #-----------------------------------------------------------------
+    #Join presence and background data together
+    #-----------------------------------------------------------------
+    pa = rbind(data.frame(pres_abs=1, x=pres$lon, y=pres$lat), 
+               data.frame(pres_abs=0, x=backs_xy$x, y=backs_xy$y))
+    
+    #-----------------------------------------------------------------
+    #Add environmental data to PA data
+    #-----------------------------------------------------------------
+    pa_env = cbind(pa, terra::extract(env_stack, cbind(pa$x, pa$y)))
+    pa_env = na.omit(pa_env)
+    
+    #Create sf object for use below using blockCV
+    pa_sf = st_as_sf(x = pa_env %>% dplyr::select(pres_abs, x, y),
+                     coords = c("x", "y"),
+                     crs = crs(env_stack))
+    
+    #-----------------------------------------------------------------
+    #Test for collinearity among environmental layers
+    #-----------------------------------------------------------------
+    # https://github.com/N-SDM/covsel
+    cov_data = pa_env %>% dplyr::select(-c(pres_abs, x, y)) #Select only environmental data
+    covdata_filter = covsel.filteralgo(covdata = cov_data,
+                                       pa = pa_env$pres_abs, #Select presence-background column
+                                       corcut = 0.7)
+    #Dormann et al. (2013) Collinearity
+    # names(covdata_filter) #Show remaining variables
+    # names(cov_data)[!names(cov_data) %in% names(covdata_filter)] #Show excluded variables
+    #Uncorrelated variables
+    env_stack_buff_filter = env_stack_buff[[names(covdata_filter)]] #Create stack of only uncorrelated variables for buffer extent
+    env_stack_filter = env_stack_buff[[names(covdata_filter)]] #Create stack of only uncorrelated variables for full extent
+    #Remove collinear variables from the pa_env data frame
+    pa_env = pa_env %>% dplyr::select(c(pres_abs, x, y, names(env_stack_filter)))
+    
+    #-----------------------------------------------------------------
+    #blockCV for getting spatially independent blocks for cross validation
+    #-----------------------------------------------------------------
+    #Choose block size for environmentally separated k-fold cross-validation
+    # try({rng = cv_spatial_autocor(r = env_stack_filter, x = pa_sf, column = "pres_abs", plot = T)})
+    # if(!missing(rng)){
+    #   block_size = rng$range
+    # } else {
+      block_size = 100000 #Use a fixed block size of 400 km if cv_spatial_autocor does not work 
+    # }
+    
+    try({
+      num_folds = 5
+      sb = cv_spatial(x = pa_sf,
+                      column = "pres_abs",
+                      r = env_stack_buff_filter[[1]],
+                      k = num_folds,
+                      size = block_size,  #size of the blocks
+                      selection = "random",
+                      iteration = 50,
+                      biomod2 = F,
+                      report = T,
+                      seed = 1)
+    })
+    if(!missing(sb)){
+      pa_env$fold_IDs = sb$folds_ids
+    } 
+    
+    #Check number of presences and absences in each fold
+    (num_pa_folds = pa_env %>%
+        group_by(pres_abs, fold_IDs) %>%
+        dplyr::filter(pres_abs==1) %>%
+        dplyr::summarise(n = n()))
+    
+    
+    #Should have at least 25 presences. If not, use jacknife leave-one-out cross validation
+    #Jackknife instead of folds: https://www.sciencedirect.com/science/article/pii/S0304380013004043
+    do_jackknife = missing(sb) | nrow(pres)<=25#any(num_pa_folds$n<4)
+    if(!missing(sb)){rm(sb)}
+    if(do_jackknife){
+      pa_env$fold_IDs = pa_env$pres_abs
+      pa_env$fold_IDs[pa_env$pres_abs==1] = 1:length(pa_env$fold_IDs[pa_env$pres_abs==1])
+      num_folds = length(pa_env$fold_IDs[pa_env$pres_abs==1])
+    }
+    write.csv(pa_env, file = paste0(outputDir,'/pa_env_gcm',gcm,'.csv'), row.names = F)
+    
+    #-----------------------------------------------------------------
+    ### MAXENT MODELLING ###
+    #-----------------------------------------------------------------
+    counter = 0 #Used for adding accuracy results to results file
+    #Try different regularisation parameters
+    for(reg_param in 1:length(reg_params)){
+      try({
+        #Arguments using prepPara
+        args = prepPara(userfeatures=feats, outputformat='cloglog', betamultiplier=reg_params[reg_param], replicates=1,
+                        doclamp=T, removeduplicates=F, responsecurves=T) #Arguments prepared using prepPara
+        args = c(args, 'noaddsamplestobackground')
+  
+        #Run a model for each cross-validation fold using selected fold to test the model and the remaining data to train the model
+        for(fold in 1:num_folds){
+  
+          #Get training and test data
+          pa_train = pa_env %>% filter(fold_IDs!=fold)
+          if(do_jackknife){
+            pa_train = pa_train %>%
+              bind_rows(pa_env %>% filter(fold_IDs==0))
+            pa_train$fold_IDs[pa_train$pres_abs==0] = fold
+          }
+          pa_test = pa_env %>% filter(fold_IDs==fold)
+          if(do_jackknife){
+            pa_test = pa_test %>%
+              bind_rows(pa_env %>% filter(fold_IDs==0))
+            pa_test$fold_IDs[pa_test$pres_abs==0] = fold
+          }
+  
+          #Maxent
+          mx = dismo::maxent(x = pa_train %>% dplyr::select(-c(pres_abs, x, y, fold_IDs)),
+                             p = pa_train$pres_abs,
+                             path = outputDir,
+                             args = args)
+  
+          #Predict model results
+          if(!any(is.na(mx@results))){
+                      prediction = rmaxent::project(mx, newdata = pa_test )$prediction_cloglog
+          prediction = data.frame(prediction_cloglog = prediction) %>% bind_cols(pa_test %>% dplyr::select(pres_abs, fold_IDs))
+  
+          #Model evaluation
+          e = dismo::evaluate(p = prediction %>% dplyr::filter(pres_abs==1) %>% pull(prediction_cloglog),
+                              a = prediction %>% dplyr::filter(pres_abs==0) %>% pull(prediction_cloglog))
+          boyce = evalContBoyce(pres = prediction %>% dplyr::filter(pres_abs==1) %>% pull(prediction_cloglog),
+                                contrast = prediction %>% dplyr::filter(pres_abs==0) %>% pull(prediction_cloglog))
+  
+          #Summary results
+          counter = counter + 1
+          save(counter, file="Output/Maxent_models/counter.RData")
+          results_list[[counter]] = data.frame(
+            species=sp_name, 
+            gcm=gcms[gcm],
+            fold=fold, 
+            reg_param=reg_params[reg_param], 
+            np=e@np, 
+            na=e@na, 
+            auc=e@auc, 
+            boyce=boyce,
+  #Thresholding for binary predictions. SPARC: Binary map produced with both 5th percentile training presence and the calculated maximum sensitivity + specificity thresholds
+            thresh_max_sens_spec = dismo::threshold(e, stat = "spec_sens"))
+  
+          results_dat = as.data.frame(do.call(rbind, results_list))
+          } else {
+            counter = counter + 1
+          }#End  if(!any(is.na(mx@results)))
+
+          print(paste0(" reg_param = ", reg_params[reg_param], ", fold = ", fold))
+          
+        } #End folds
+      })
+    } #End loop: different regularisation parameters
+  
+    #Find best regularisation parameter value
+    (results_RP = results_dat %>%
+        group_by(reg_param, gcm) %>%
+        dplyr::summarise(boyce_mean = mean(boyce, na.rm = TRUE),
+                         auc_mean = mean(auc, na.rm = TRUE)))
+    if(gcm==1){
+      write.csv(results_RP, paste0(outputDir,"/results_RP.csv"), row.names = F)
+    } else {
+      write.csv(read_csv(paste0(outputDir,"/results_RP.csv")) %>% bind_rows(results_RP), 
+                file = paste0(outputDir,"/results_RP.csv"), row.names=F)
+    }
+    reg_param_best = which(results_RP$auc_mean==max(results_RP$auc_mean, na.rm = T))[1]
+    
+    #Get predicted distributions for each fold using the best regularisation parameter value
+    args_best = prepPara(userfeatures=feats, outputformat='cloglog', betamultiplier=reg_params[reg_param_best], replicates=1, 
+                         doclamp=T, removeduplicates=F, responsecurves=T) #Arguments prepared using prepPara
+    args_best = c(args_best, 'noaddsamplestobackground')
+    
+    
+    #Run Maxent using best regularisation parameter
+    #----------------------------------------------
+    resp_dat = {} #Create empty object to store response curves data
+  
+    #Maxent
+    mx_best = dismo::maxent(x = pa_env %>% dplyr::select(-c(pres_abs, x, y, fold_IDs)), 
+                            p = pa_env$pres_abs, 
+                            path = outputDir,
+                            args = args_best)
+    
+    if(!any(is.na(mx_best@results))){
+      #Project modelled distribution spatially
+    mod_name = paste0(spp_maxent$species[sp],'_gcm',gcms[gcm],'_bsl')
+    dismo::predict(mx_best, env_stack, filename = paste0(outputDir,'/',mod_name,'_fullExtent.tif'),
+                     progress = "text", args = 'outputformat=Cloglog', overwrite = T)
+    dismo::predict(mx_best, env_stack_buff, filename = paste0(outputDir,'/',mod_name,'_buffExtent.tif'),
+                     progress = "text", args = 'outputformat=Cloglog', overwrite = T)
+      
+    #Write results to file
+    results_best = results_dat %>% dplyr::filter(reg_param %in% reg_params[reg_param_best])
+    if(gcm==1){
+      write.csv(results_best, file = results_folds_file, row.names=F)
+    } else {
+      write.csv(read_csv(results_folds_file) %>% bind_rows(results_best), 
+                file = results_folds_file, row.names=F)
+    }
+    
+      
+    #Get response curves data
+    #------------------------
+    #Get min and max of each variable and create a vector for each
+    mins_maxs = terra::minmax(env_stack_filter)
+    var_names = c(names(env_stack_filter))
+    min_max_dat = {}
+    for(v in seq_along(var_names)){
+      min_max_dat_var = data.frame(var_value = seq(mins_maxs[,var_names[v]][1], mins_maxs[,var_names[v]][2], length.out = 50))
+      names(min_max_dat_var) = var_names[v]
+      min_max_dat = min_max_dat %>% bind_cols(min_max_dat_var)
+    }
+    #Dataframe of modal values for each variable
+    modal_dat = min_max_dat %>%
+      mutate(across(everything(), \(x) radiant.data::modal(x, na.rm = TRUE)))
+      
+    for(v in seq_along(var_names)){
+      vdat = modal_dat
+      vdat[,names(vdat)%in%names(vdat)[v]] = min_max_dat[,v]
+      suitability = rmaxent::project(mx_best, newdata = vdat)$prediction_cloglog
+  
+      resp_dat_var = bind_cols(data.frame(var = rep(var_names[v], nrow(vdat)),
+                                           fold = fold),
+                               data.frame(var_value = vdat[,v], suitability = suitability))
+      resp_dat = resp_dat %>% bind_rows(resp_dat_var)
+    }
+    write.csv(resp_dat, paste0(outputDir,"/Response_curves_data_gcm",gcm,".csv"), row.names = F)
+    
+    
+    #Save some useful information
+    ci95low = function(x){mean(x, na.rm = T) - 1.96 * sd(x, na.rm = T) / sqrt(length(x[!is.na(x)]))} #Lower 95% CI calculation function
+    results_summary = data.frame(
+      species = sp_name,
+      gcm = gcms[gcm],
+      num_pres = nrow(pa_env %>% dplyr::filter(pres_abs==1)),
+      num_pres_per_fold = paste(num_pa_folds$n, collapse = ";"),
+      jackknife = do_jackknife,
+      block_size = ifelse(do_jackknife, 0, block_size),
+      auc = mean(results_best$auc, na.rm = T),
+      boyce = mean(results_best$boyce, na.rm = T),
+      boyce95 = ci95low(results_best$boyce),
+      thresh_max_sens_spec = mean(results_best$thresh_max_sens_spec, na.rm = T)
+    )
+    #Add environmental predictors used
+    results_summary = results_summary %>% bind_cols(
+      setNames(data.frame(matrix(ncol = length(names(env_stack)), nrow = 1)), names(env_stack))
+    )
+    results_summary[,names(covdata_filter)] = 1
+    #Write to CSV
+    if(gcm==1){
+      write.csv(results_summary, results_file, row.names = F)
+    } else {
+      write.csv(read_csv(results_file) %>% bind_rows(results_summary), results_file, row.names = F)
+    }
+    
+    #----------------------------------------------  
+    #Get  predicted distribution
+    pred_file = list.files(outputDir)
+    pred_file = pred_file[grep(paste0(spp_maxent$species[sp],'_gcm',gcms[gcm],'_bsl','_fullExtent.tif'), pred_file)][1]
+    pred_rast = rast(paste0(outputDir,"/",pred_file))
+  
+    #Plot predicted distribution to png
+    #----------------------------------
+    pred_rast_df = as.data.frame(pred_rast, xy = T)
+    names(pred_rast_df)[3] = 'layer'
+    gg_prob_map = ggplot() +
+      geom_raster(data = pred_rast_df, aes(x = x, y = y, fill = layer)) +
+      scale_fill_gradientn(colours = c('#2c7bb6','#2c7bb6','#abd9e9','#fdae61','#d7191c'), na.value = "transparent",
+                           name='Suitability', limits=c(0,1), breaks=c(0.25,0.5,0.75)) +
+      guides(fill = guide_colourbar(title.hjust = 0.5, title.position='top')) +
+      borders(colour = "black", linewidth = 0.1) +
+      coord_sf(datum=st_crs(3857), expand = FALSE, xlim = ext(env_stack_filter)[1:2], ylim = ext(env_stack_filter)[3:4]) +
+      theme_bw() +
+      theme(text = element_text(colour = "black"),
+            panel.grid.major = element_blank(),
+            panel.grid.minor = element_blank(),
+            plot.margin = ggplot2::margin(0, 0, 0, 3, "pt"),
+            legend.position = "bottom",
+            legend.text = element_text(size = 10, colour = "black"),
+            legend.title = element_text(size = 12, colour = "black"),
+            strip.text = element_text(size = 12, colour = "black"),
+            axis.ticks.y = element_line(linewidth=0.2),
+            axis.ticks.x.bottom = element_line(linewidth=0.2),
+            axis.text = element_text(size = 10, colour = "black"),
+            axis.text.y = element_text(angle = 0, hjust = 0.5)) +
+      labs(x = NULL, y = NULL, title = as.expression(bquote(italic(.(spp_maxent$species[sp])))))
+    
+    #Get occurrences map
+    pres$suitability = terra::extract(pred_rast, cbind(pres$lon, pres$lat))$maxent
+    gg_pres_map = ggplot() +
+      geom_point(data = pres, aes(lon, lat, fill = suitability),
+                 size = 1, shape = 21, colour = "transparent") +
+      scale_fill_gradientn(colours = c('#2c7bb6','#2c7bb6','#abd9e9','#fdae61','#d7191c'), na.value = "transparent",
+                           name='Suitability', limits=c(0,1), breaks=c(0.25,0.5,0.75)) +
+      borders(colour = "black", linewidth = 0.1) +
+      coord_sf(datum=st_crs(3857), expand = FALSE, 
+               xlim = ext(env_stack_filter)[1:2], 
+               ylim = ext(env_stack_filter)[3:4]) +
+      theme_bw() +
+      theme(text = element_text(colour = "black"),
+            panel.grid.major = element_blank(),
+            panel.grid.minor = element_blank(),
+            plot.margin = ggplot2::margin(0, 0, 0, 3, "pt"),
+            legend.position = "none",
+            legend.text = element_text(size = 10, colour = "black"),
+            legend.title = element_text(size = 12, colour = "black"),
+            strip.text = element_text(size = 12, colour = "black"),
+            axis.ticks.y = element_line(linewidth=0.2),
+            axis.ticks.x.bottom = element_line(linewidth=0.2),
+            axis.text = element_text(size = 10, colour = "black"),
+            axis.text.y = element_text(angle = 0, hjust = 0.5)) +
+      labs(x = NULL, y = NULL, title = "Occurrences")
+    
+    #Get binary predicted distribution
+    pred_binary = pred_rast
+    pred_binary[pred_binary>=results_summary$thresh_max_sens_spec] = 1 #Convert values above threshold to 1
+    pred_binary[pred_binary<results_summary$thresh_max_sens_spec] = 0 #Convert values below threshold to 0
+    writeRaster(pred_binary, paste0(outputDir,'/',paste0(spp_maxent$species[sp],'_binary'),'.tif'), overwrite = T) #Write binary raster
+    pred_binary_df = as.data.frame(pred_binary, xy = T) #Convert binary raster to data.frame for ggplot
+    names(pred_binary_df)[3] = 'layer'
+    pred_binary_df$layer = as.factor(pred_binary_df$layer) #Convert "layer" to factor
+    pres$binary = as.factor(terra::extract(pred_binary, cbind(pres$lon, pres$lat))$maxent) #Get binary prediction for each occurrence record
+    #Plot
+    gg_binary_map = ggplot() +
+      geom_raster(data = pred_binary_df, aes(x = x, y = y, fill = layer)) +
+      scale_fill_manual(values = c('#2c7bb6','#d7191c'), na.value = "transparent",
+                        name='Absent/\nPresent') +
+      # geom_point(data = na.omit(pres), aes(lon, lat, fill = binary), size = 2, shape=21, colour = "black", show.legend = F) +
+      borders(colour = "black", linewidth = 0.1) +
+      coord_sf(datum=st_crs(3857), expand = FALSE, xlim = ext(env_stack_filter)[1:2], ylim = ext(env_stack_filter)[3:4]) +
+      theme_bw() +
+      theme(text = element_text(colour = "black"),
+            panel.grid.major = element_blank(),
+            panel.grid.minor = element_blank(),
+            plot.margin = ggplot2::margin(0, 0, 0, 3, "pt"),
+            legend.position = "bottom",
+            legend.text = element_text(size = 10, colour = "black"),
+            legend.title = element_text(size = 12, colour = "black"),
+            strip.text = element_text(size = 12, colour = "black"),
+            axis.ticks.y = element_line(linewidth=0.2),
+            axis.ticks.x.bottom = element_line(linewidth=0.2),
+            axis.text = element_text(size = 10, colour = "black"),
+            axis.text.y = element_text(angle = 0, hjust = 0.5)) +
+      labs(x = NULL, y = NULL, title = "Binary")
+    
+    
+    gg_maps = plot_grid(gg_prob_map, gg_pres_map, gg_binary_map, ncol = 3, align = "h", axis = "bt") + bgcolor("white")
+    
+    ggsave(gg_maps, filename = paste0(outputDir,'/',spp_maxent$species[sp],"_gcm",gcm,'.png'), device = "png",
+           width = 21, height = 16, units = 'cm')
+    
+    #--------------------------------------------------
+    #Get Multivariate Environmental Suitability Surface
+    #--------------------------------------------------
+    mess(x = stack(env_stack_filter),
+                v = pa_env %>% dplyr::select(-c(pres_abs,x,y,fold_IDs)),
+                filename =  paste0(outputDir,'/MESS_gcm',gcm,'.tif'), overwrite = T)
+  
+    
+    #--------------------------------------------------
+    #Project to future climates
+    #--------------------------------------------------
+    # Project to 1.5 deg future
+    mod_name = paste0(spp_maxent$species[sp],'_gcm',gcms[gcm],'_1.5deg')
+    dismo::predict(mx_best, env_stack_1.5, filename = paste0(outputDir,'/',mod_name,'_fullExtent.tif'),
+                     progress = "text", args = 'outputformat=Cloglog', overwrite = T)
+    dismo::predict(mx_best, env_stack_1.5_buff, filename = paste0(outputDir,'/',mod_name,'_buffExtent.tif'),
+                     progress = "text", args = 'outputformat=Cloglog', overwrite = T)
+    
+    #Get binary predicted distribution full extent
+    pred_binary = rast(paste0(outputDir,'/',mod_name,'_fullExtent.tif'))
+    pred_binary[pred_binary>=results_summary$thresh_max_sens_spec] = 1 #Convert values above threshold to 1
+    pred_binary[pred_binary<results_summary$thresh_max_sens_spec] = 0 #Convert values below threshold to 0
+    writeRaster(pred_binary, paste0(outputDir,'/',paste0(spp_maxent$species[sp],'_binary_1.5deg'),'_fullExtent.tif'), overwrite = T) #Write binary raster
+    
+    #Get binary predicted distribution buffer extent
+    pred_binary = rast(paste0(outputDir,'/',mod_name,'_buffExtent.tif'))
+    pred_binary[pred_binary>=results_summary$thresh_max_sens_spec] = 1 #Convert values above threshold to 1
+    pred_binary[pred_binary<results_summary$thresh_max_sens_spec] = 0 #Convert values below threshold to 0
+    writeRaster(pred_binary, paste0(outputDir,'/',paste0(spp_maxent$species[sp],'_binary_1.5deg'),'_buffExtent.tif'), overwrite = T) #Write binary raster
+    
+    
+    # Project to 2.0 deg future
+    mod_name = paste0(spp_maxent$species[sp],'_gcm',gcms[gcm],'_2.0deg')
+    dismo::predict(mx_best, env_stack_2.0, filename = paste0(outputDir,'/',mod_name,'_fullExtent.tif'),
+                     progress = "text", args = 'outputformat=Cloglog', overwrite = T)
+    dismo::predict(mx_best, env_stack_2.0_buff, filename = paste0(outputDir,'/',mod_name,'_buffExtent.tif'),
+                     progress = "text", args = 'outputformat=Cloglog', overwrite = T)
+    
+    #Get binary predicted distribution full extent
+    pred_binary = rast(paste0(outputDir,'/',mod_name,'_fullExtent.tif'))
+    pred_binary[pred_binary>=results_summary$thresh_max_sens_spec] = 1 #Convert values above threshold to 1
+    pred_binary[pred_binary<results_summary$thresh_max_sens_spec] = 0 #Convert values below threshold to 0
+    writeRaster(pred_binary, paste0(outputDir,'/',paste0(spp_maxent$species[sp],'_binary_2.0deg'),'_fullExtent.tif'), overwrite = T) #Write binary raster
+    
+    #Get binary predicted distribution buffer extent
+    pred_binary = rast(paste0(outputDir,'/',mod_name,'_buffExtent.tif'))
+    pred_binary[pred_binary>=results_summary$thresh_max_sens_spec] = 1 #Convert values above threshold to 1
+    pred_binary[pred_binary<results_summary$thresh_max_sens_spec] = 0 #Convert values below threshold to 0
+    writeRaster(pred_binary, paste0(outputDir,'/',paste0(spp_maxent$species[sp],'_binary_2.0deg'),'_buffExtent.tif'), overwrite = T) #Write binary raster
+    
+    
+    # Project to 4.0 deg future
+    mod_name = paste0(spp_maxent$species[sp],'_gcm',gcms[gcm],'_4.0deg')
+    dismo::predict(mx_best, env_stack_4.0, filename = paste0(outputDir,'/',mod_name,'_fullExtent.tif'),
+                     progress = "text", args = 'outputformat=Cloglog', overwrite = T)
+    dismo::predict(mx_best, env_stack_4.0_buff, filename = paste0(outputDir,'/',mod_name,'_buffExtent.tif'),
+                     progress = "text", args = 'outputformat=Cloglog', overwrite = T)
+    
+    #Get binary predicted distribution full extent
+    pred_binary = rast(paste0(outputDir,'/',mod_name,'_fullExtent.tif'))
+    pred_binary[pred_binary>=results_summary$thresh_max_sens_spec] = 1 #Convert values above threshold to 1
+    pred_binary[pred_binary<results_summary$thresh_max_sens_spec] = 0 #Convert values below threshold to 0
+    writeRaster(pred_binary, paste0(outputDir,'/',paste0(spp_maxent$species[sp],'_binary_4.0deg'),'_fullExtent.tif'), overwrite = T) #Write binary raster
+    
+    #Get binary predicted distribution buffer extent
+    pred_binary = rast(paste0(outputDir,'/',mod_name,'_buffExtent.tif'))
+    pred_binary[pred_binary>=results_summary$thresh_max_sens_spec] = 1 #Convert values above threshold to 1
+    pred_binary[pred_binary<results_summary$thresh_max_sens_spec] = 0 #Convert values below threshold to 0
+    writeRaster(pred_binary, paste0(outputDir,'/',paste0(spp_maxent$species[sp],'_binary_4.0deg'),'_buffExtent.tif'), overwrite = T) #Write binary raster
+    } #End if(!any(is.na(mx_best@results)))
+    
+  } #End gcm loop
+}#End sp (species loop)
+
+
+
+```
+
+
+## ENMeval
+
+```{r eval=F, echo=F, message=FALSE, warning=FALSE, tidy=T}
+   #-----------------------------------------------------------------
+    ### ENMeval selection of Maxent parameter settings
+    #-----------------------------------------------------------------
+    # Threshold for binary predictions. 
+    # SPARC: Binary map produced with both 5th percentile training presence and the calculated maximum sensitivity + specificity thresholds
+    thresh = function(vars) {
+      e = dismo::evaluate(p = vars$occs.val.pred, a = vars$bg.val.pred)
+      thresh_max_sens_spec = dismo::threshold(e, stat = "spec_sens")
+      out = data.frame(thresh_max_sens_spec = thresh_max_sens_spec, row.names = NULL)
+      return(out)
+      }
+    
+    # Test different Maxent features and regularisation parameter settings
+    # enmevals = ENMevaluate(
+    #   occs = pres %>% dplyr::select(lon, lat) %>% rename(x=lon,y=lat),
+    #   envs = stack(env_stack_bsl_buff_filter), 
+    #   bg = backs_xy, 
+    #   algorithm = 'maxent.jar', 
+    #   partitions = 'block',
+    #   # user.grp = list(occs.grp = pa_env %>% filter(pres_abs==1) %>% pull(fold_IDs),
+    #   #                 bg.grp = pa_env %>% filter(pres_abs==0) %>% pull(fold_IDs)),
+    #   user.eval = thresh,
+    #   overlap = F,
+    #   parallel = T,
+    #   tune.args = list(fc = c("L"),  #, "LQ", "H", "LQH", "LQHP"
+    #                    rm = c(0.5))) 
+
+    # Get ENMeval results
+     
+    
+    # enmevals_res = eval.results(enmevals)
+    # 
+    # # Find the model with the lowest AICc
+    # aic_mod = which(enmevals_res$AICc == min(enmevals_res$AICc))[1]
+    # 
+    # # Get raster prediction of best model
+    # aic_pred = eval.predictions(enmevals)[[aic_mod]]
+    # 
+    # # Get Maxent model of best model
+    # aic_maxent = enmevals@models
+
+    # Predict model results to testing data
+            prediction = rmaxent::project(aic_maxent, newdata = pa_test )$prediction_cloglog
+            prediction = data.frame(prediction_cloglog = prediction) %>%
+              bind_cols(pa_test %>% dplyr::select(pres_abs, fold_IDs))
+            
+            
+                # Get dismo model evaluation
+    e = dismo::evaluate(
+        p = pred_vals[pa_env$pres_abs==1],
+        a = pred_vals[pa_env$pres_abs==0]
+        )
+    # Threshold for binary predictions. 
+    # SPARC: Binary map produced with both 5th percentile training presence and the calculated maximum sensitivity + specificity thresholds
+    thresh_max_sens_spec = dismo::threshold(e, stat = "spec_sens")
+```
