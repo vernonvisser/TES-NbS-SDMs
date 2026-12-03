@@ -785,7 +785,10 @@ main <- function(cfg = CFG, force_rebuild = FALSE) {
   # restrict to the region (mainland vs Madagascar), as in Measures_of_change.R
   if (requireNamespace("rworldmap", quietly = TRUE) &&
       requireNamespace("sf", quietly = TRUE)) {
-    cl <- get("countriesLow", envir = asNamespace("rworldmap"))
+    # countriesLow is a lazy-loaded dataset, not a namespace object
+    cl_env <- new.env()
+    utils::data("countriesLow", package = "rworldmap", envir = cl_env)
+    cl <- cl_env$countriesLow
     cl <- sf::st_as_sf(cl)
     shp <- if (cfg$region == "mdg") {
       cl[!is.na(cl$ISO_A3) & cl$ISO_A3 == "MDG", ]
