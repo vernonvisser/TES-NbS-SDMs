@@ -93,7 +93,12 @@ CFG <- list(
   clim_agg       = "modal",
   pres_thresh    = 0.5,
   clim_sim       = 1L,
-  min_sim_valid  = 22L,                # pixel needs >= this many non-NA sims
+  # A pixel is valid if >= this PROPORTION of the simulations available at that
+  # warming level are non-NA. Proportional, not a fixed count, because fewer
+  # GCMs reach the higher levels: baseline and +1.5 have 43 simulations, +2 and
+  # +3 have 26, +4 has 18. The old fixed 22L could never be met at +4, so every
+  # pixel was invalid there and all +4 results were spurious.
+  min_sim_valid_prop = 0.5,
 
   # TRUE  : a species that is NA in a pixel (outside its 500 km buffer, or
   #         MESS-masked) is treated as ABSENT, i.e. simply not an option there.
@@ -357,7 +362,7 @@ read_species_level <- function(sp, deg, cfg, cells_valid) {
     valid <- n_val >= 1L
     pres  <- valid & n_pres >= 1L
   } else {
-    valid <- n_val >= cfg$min_sim_valid
+    valid <- n_val >= max(1L, ceiling(cfg$min_sim_valid_prop * ncol(v)))
     pres  <- valid & (safe_div(n_pres, n_val) >= cfg$pres_thresh)
   }
   pres[is.na(pres)] <- FALSE
@@ -434,13 +439,19 @@ build_presence_matrices <- function(cfg, species, cells_valid, npix,
   # mask_by_mess_to_files() shifts, so their "clim_scen_i" layers are not the
   # same simulation as everyone else's. Harmless under clim_agg = "modal";
   # fatal under "single".
-  n_sim_tab <- vapply(raw, function(x) min(vapply(x, function(z) z$n_sim, 1L)),
-                      1L)
-  short <- species[n_sim_tab < cfg$n_clim_sims]
+  # The expected count differs by level (fewer GCMs reach +3/+4), so compare
+  # each species to the maximum seen at that level, not to n_clim_sims.
+  n_sim_mat <- t(vapply(raw, function(x) vapply(x, function(z) z$n_sim, 1L),
+                        integer(length(raw[[1]]))))
+  n_sim_exp <- apply(n_sim_mat, 2, max)
+  is_short  <- rowSums(sweep(n_sim_mat, 2, n_sim_exp, "<")) > 0
+  short     <- species[is_short]
   if (length(short)) {
-    msg("  WARNING: ", length(short), " species have < ", cfg$n_clim_sims,
-        " climate simulations at one or more levels (see incomplete_sims csv)")
-    utils::write.csv(data.frame(species = short, n_sim = n_sim_tab[short]),
+    msg("  WARNING: ", length(short), " species have fewer climate ",
+        "simulations than other species at one or more levels ",
+        "(see incomplete_sims csv)")
+    utils::write.csv(data.frame(species = short, n_sim_mat[short, , drop = FALSE],
+                                check.names = FALSE),
                      file.path(cfg$proj_root, cfg$out_dir,
                                paste0("incomplete_sims_", cfg$region, ".csv")),
                      row.names = FALSE)
@@ -475,7 +486,8 @@ build_presence_matrices <- function(cfg, species, cells_valid, npix,
               cells_valid = cells_valid,
               npix        = npix,
               cfg         = cfg[c("region", "clim_agg", "pres_thresh",
-                                  "clim_sim", "min_sim_valid", "na_as_absent")])
+                                  "clim_sim", "min_sim_valid_prop",
+                                  "na_as_absent")])
   saveRDS(obj, cache_file, compress = "xz")
   msg("Saved ", cache_file)
   obj
@@ -832,7 +844,7 @@ main <- function(cfg = CFG, force_rebuild = FALSE) {
   # so a cache is never silently reused after you change how presence is defined
   tag <- paste0(cfg$region, "_", cfg$clim_agg,
                 if (identical(cfg$clim_agg, "single")) paste0(cfg$clim_sim) else
-                  paste0("_t", cfg$pres_thresh, "_v", cfg$min_sim_valid),
+                  paste0("_t", cfg$pres_thresh, "_vp", cfg$min_sim_valid_prop),
                 if (!cfg$na_as_absent) "_naDrop" else "")
   cache_file <- file.path(out_dir, paste0("presence_matrices_", tag, ".rds"))
   pm <- build_presence_matrices(cfg, species, cells_valid, npix,
