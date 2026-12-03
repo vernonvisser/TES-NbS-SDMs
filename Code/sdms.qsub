@@ -1,0 +1,46 @@
+#!/bin/bash
+#PBS -l select=1:ncpus=12:mem=36gb
+#PBS -P CBBI1675
+#PBS -q seriallong
+#PBS -l walltime=144:00:00
+#PBS -N SDM
+#PBS -M vervis@gmail.com
+#PBS -m abe
+
+# ---------------------------------------------------------------------------
+# Replaces sdms1.qsub ... sdms20.qsub, which differed only in the job name, the
+# std_out/std_err filenames, and which TES_NbS_SDMs_CHPC<n>.R they invoked.
+#
+# Submit with the species-loop start index:
+#     qsub -v SDM_START=40 -N SDM40 sdms.qsub
+#
+# A single species, with the already-run filter disabled (what CHPC7.R did):
+#     qsub -v SDM_START=8,SDM_END=8,SDM_SKIP_RUN_FILTER=TRUE -N SDM_sp8 sdms.qsub
+#
+# The 20 original qsubs used three resource profiles. The directives above are
+# the first of them; override on the command line for the other two:
+#
+#   sdms1-5   seriallong, 144:00:00, select=1:ncpus=12:mem=36gb   <- the default above
+#   sdms6-15  serial,      48:00:00, select=1:ncpus=12:mem=36gb
+#       qsub -q serial -l walltime=48:00:00 -v SDM_START=40 -N SDM40 sdms.qsub
+#   sdms16-20 normal,      48:00:00, select=2:ncpus=24:mem=36gb
+#       qsub -q normal -l select=2:ncpus=24:mem=36gb -l walltime=48:00:00 \
+#            -v SDM_START=40 -N SDM40 sdms.qsub
+#
+# (Note sdms16.qsub ran TES_NbS_SDMs_CHPC1.R, not CHPC16.R - the qsub index and
+#  the script index had drifted apart. Passing SDM_START explicitly removes that
+#  whole class of mistake.)
+# ---------------------------------------------------------------------------
+
+module add chpc/BIOMODULES R/4.2.0
+
+cd /mnt/lustre/users/vvisser/TES_NbS
+
+SDM_START="${SDM_START:-1}"
+export SDM_START SDM_END SDM_SKIP_RUN_FILTER
+
+# Log per start index, so concurrent jobs do not overwrite each other's output
+mkdir -p logs
+exec > "logs/std_out_${SDM_START}.txt" 2> "logs/std_err_${SDM_START}.txt"
+
+R --slave -f Code/TES_NbS_SDMs_CHPC_run.R

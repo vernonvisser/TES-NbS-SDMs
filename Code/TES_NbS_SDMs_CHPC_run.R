@@ -24,6 +24,57 @@ options(mc.cores = 4)
 Sys.setenv(TMPDIR="/mnt/lustre/users/vvisser/tmp")
 
 chpc_dir = "/mnt/lustre/users/vvisser/TES_NbS/"
+
+#---------------------------------------------------------
+# Run parameters
+#
+# This script replaces TES_NbS_SDMs_CHPC1.R ... TES_NbS_SDMs_CHPC21.R, which
+# were byte-identical apart from the start index of the species loop (and, in
+# TES_NbS_SDMs_CHPC7.R only, whether the already-run filter was applied).
+#
+# Previous start indices, for reference:
+#   CHPC1,6 -> 1    CHPC2 -> 3    CHPC3 -> 6    CHPC4 -> 9    CHPC5 -> 12
+#   CHPC16 -> 15    CHPC9 -> 20   CHPC17 -> 25  CHPC10 -> 30  CHPC18 -> 35
+#   CHPC11 -> 40    CHPC19 -> 45  CHPC12,21 -> 50             CHPC20 -> 55
+#   CHPC13 -> 60    CHPC14 -> 70  CHPC15 -> 80  CHPC8 -> 10
+#   CHPC7  -> species 8 only, with the already-run filter disabled
+#
+# Set the parameters from the PBS submission:
+#     qsub -v SDM_START=40 -N SDM40 sdms.qsub
+# or on the command line:
+#     R --slave -f Code/TES_NbS_SDMs_CHPC_run.R --args 40
+#
+#   SDM_START            first row of spp_maxent to model            (default 1)
+#   SDM_END              last row; unset means nrow(spp_maxent)
+#   SDM_SKIP_RUN_FILTER  TRUE keeps species that already have output
+#                        in Output/Maxent_run                    (default FALSE)
+#---------------------------------------------------------
+.sdm_arg = function(name, fallback) {
+  v = Sys.getenv(name, unset = "")
+  if (nzchar(v)) v else fallback
+}
+
+.sdm_cli = commandArgs(trailingOnly = TRUE)
+
+sdm_start = as.integer(.sdm_arg("SDM_START",
+                                if (length(.sdm_cli) >= 1) .sdm_cli[1] else "1"))
+sdm_end_raw = .sdm_arg("SDM_END",
+                       if (length(.sdm_cli) >= 2) .sdm_cli[2] else "")
+sdm_skip_run_filter = toupper(.sdm_arg("SDM_SKIP_RUN_FILTER", "FALSE")) %in%
+                      c("TRUE", "T", "1", "YES")
+
+if (is.na(sdm_start) || sdm_start < 1) {
+  stop("SDM_START must be a positive integer, got: ",
+       .sdm_arg("SDM_START", "1"))
+}
+if (nzchar(sdm_end_raw) && is.na(suppressWarnings(as.integer(sdm_end_raw)))) {
+  stop("SDM_END must be an integer, got: ", sdm_end_raw)
+}
+
+cat("SDM run parameters | start:", sdm_start,
+    "| end:", if (nzchar(sdm_end_raw)) sdm_end_raw else "nrow(spp_maxent)",
+    "| skip already-run filter:", sdm_skip_run_filter, "\n")
+
 # chpc_dir = ""
 
 # # Directory for all models
@@ -79,7 +130,12 @@ spp_maxent$run = NA
 # Check which species have run
 spp_run = list.files(paste0(chpc_dir,"Output/Maxent_run"), recursive = F)
 # Remove run species
-spp_maxent = spp_maxent[!spp_maxent$spp_file%in%spp_run,]
+# Remove run species, unless SDM_SKIP_RUN_FILTER is set (see Run parameters, top)
+if (!sdm_skip_run_filter) {
+  spp_maxent = spp_maxent[!spp_maxent$spp_file%in%spp_run,]
+} else {
+  cat("SDM_SKIP_RUN_FILTER is set - species with existing output are NOT skipped\n")
+}
 
 #---------------------------------------------------------
 # Some initial setup
@@ -174,7 +230,27 @@ calculate_importance <- function(model, data, predictors, n_permutations = 10) {
 #******************************************************************************
 # start_time = Sys.time()
 
-for(sp in 12:nrow(spp_maxent)){
+# Resolve the loop bounds now that spp_maxent is final.
+# The original scripts hard-coded the start index, which meant that a start
+# beyond the end of the (dynamically filtered) list would silently count
+# DOWNWARDS through the species. These guards make that an early exit instead.
+if (nrow(spp_maxent) == 0) {
+  cat("No species left to run - every species already has output.\n")
+  quit("no", status = 0, runLast = FALSE)
+}
+
+sdm_end = if (nzchar(sdm_end_raw)) as.integer(sdm_end_raw) else nrow(spp_maxent)
+sdm_end = min(sdm_end, nrow(spp_maxent))
+
+if (sdm_start > sdm_end) {
+  cat("SDM_START (", sdm_start, ") is past the end of the species list (",
+      sdm_end, ") - nothing to do.\n", sep = "")
+  quit("no", status = 0, runLast = FALSE)
+}
+
+cat("Modelling species", sdm_start, "to", sdm_end, "of", nrow(spp_maxent), "\n")
+
+for(sp in sdm_start:sdm_end){
   print('Start species loop')
   
   #******************************************************************************
