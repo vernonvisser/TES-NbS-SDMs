@@ -17,10 +17,28 @@ Everything runs from the **repository root** unless stated otherwise.
 
 ---
 
-## 1. The pipeline, in order
+## 0. The v2 pipeline (`pipeline/`)
+
+The SDMs are being rebuilt as v2 (`docs/sdm-pipeline-design.md`). v2 is a
+`targets` pipeline in `pipeline/`, **run from that folder**
+(`targets::tar_make()`); its store and per-species outputs live on local disk
+at `C:/sdm_v2/`, never in Dropbox. Everything in §1 below is v1 and is kept
+for provenance and the v1-vs-v2 comparison.
+
+| File | Status | What it is |
+|---|---|---|
+| `pipeline/_targets.R` | **LIVE** | Target definitions: one dynamic branch per species through prep → tune → fit/project/MESS → binary → summary. Currently at build step 1 (10-species timing set). |
+| `pipeline/_targets.yaml` | **LIVE** | Puts the store at `C:/sdm_v2/_targets`. |
+| `pipeline/R/config.R` | **LIVE** | Every modelling setting from the design doc. Marks the v1 inputs still used as stand-ins. |
+| `pipeline/R/inputs.R` | **LIVE** | Climate-stack table (HadGEM2-ES dropped, counts checked), grid template, species eligibility, timing-set selection. |
+| `pipeline/R/sdm.R` | **LIVE** | Per-species steps. |
+| `pipeline/R/mess.R` | **LIVE** | Vectorised MESS (same definition as dismo / v1 `MESS.R`). |
+| `pipeline/R/eval_dismo.R` | **UTILITY** | Copy of v1 `Code/functions_dismo.R` (AUC, thresholds, Boyce), so the pipeline is self-contained. |
+
+## 1. The v1 pipeline, in order
 
 This is the order things actually happened. Steps 1–5 are complete and are not
-being re-run.
+being re-run; v2 replaces them.
 
 ```
   1. Species lists      GBIF_species_list.R, Petra_spp.R, PROTA.R,
