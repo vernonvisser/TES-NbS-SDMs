@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Read(./Code/**)",
+      "Read(./docs/**)",
+      "Read(./*.md)",
+      "Read(./*.Rproj)",
+      "Edit(./Code/**)",
+      "Edit(./docs/**)",
+      "Write(./docs/**)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git branch:*)",
+      "Bash(git ls-remote:*)",
+      "Bash(ls:*)",
+      "Bash(wc:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(grep:*)",
+      "Bash(rg:*)",
+      "Bash(find:*)",
+      "Bash(Rscript -e:*)"
+    ],
+    "ask": [
+      "Bash(Rscript Code/**)",
+      "Bash(R --slave:*)",
+      "Bash(git push:*)",
+      "Bash(gh:*)"
+    ],
+    "deny": [
+      "Read(./.Renviron)",
+      "Read(./**/.Renviron)",
+      "Read(./Code/Admin/**)",
+      "Edit(./Output/**)",
+      "Edit(./Data/**)",
+      "Edit(./spatialData/**)",
+      "Write(./Output/**)",
+      "Write(./Data/**)",
+      "Write(./spatialData/**)",
+      "Bash(rm:*)",
+      "Bash(git push --force:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git clean:*)",
+      "Bash(git filter-repo:*)"
+    ]
+  }
+}

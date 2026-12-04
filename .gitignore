@@ -60,3 +60,21 @@ desktop.ini
 #  would mean letting git walk the junction - a bad trade for two files that
 #  are reproducible and are going to Zenodo anyway. To version them, copy them
 #  deliberately into a tracked provenance/ folder.
+
+# ---- Credentials ---------------------------------------------------------
+#  .Renviron holds the GBIF username, password and email. The tracked
+#  template is .Renviron.example. See docs/SECURITY.md.
+.Renviron
+.Renviron.local
+*.pem
+*.key
+.secrets
+
+# ---- Claude Code ---------------------------------------------------------
+#  .claude/settings.json, .claude/commands/ and .claude/agents/ ARE tracked -
+#  they are shared project configuration. Only per-user state is ignored.
+.claude/settings.local.json
+.claude/history.jsonl
+.claude/shell-snapshots/
+.claude/todos/
+.claude/projects/

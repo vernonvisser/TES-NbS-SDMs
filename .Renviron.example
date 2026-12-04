@@ -1,0 +1,12 @@
+# Copy this file to .Renviron at the repository root and fill in your own
+# values. .Renviron is gitignored and must never be committed.
+#
+# R reads .Renviron automatically at startup. Restart the R session after
+# editing it. Read the values with Sys.getenv("GBIF_PWD") etc.
+#
+# No quotes, no spaces around the = sign, and leave a blank line at the end of
+# the real .Renviron — R silently ignores an unterminated final line.
+
+GBIF_USER=yourusername
+GBIF_PWD=yourpassword
+GBIF_EMAIL=you@example.com
