@@ -20,10 +20,14 @@ options(error = function() {
 # Limit number of cores used on HPC
 options(mc.cores = 4)
 
-#Set temp directory to try to prevent bus errors on HPC
-Sys.setenv(TMPDIR="/mnt/lustre/users/vvisser/tmp")
+# Project root. Defaults to the CHPC path; set SDM_ROOT to run elsewhere,
+# e.g. SDM_ROOT=./ from the repo root on a desktop. Must end in "/".
+chpc_dir = Sys.getenv("SDM_ROOT", unset = "/mnt/lustre/users/vvisser/TES_NbS/")
 
-chpc_dir = "/mnt/lustre/users/vvisser/TES_NbS/"
+#Set temp directory to try to prevent bus errors on HPC (CHPC only)
+if (dir.exists("/mnt/lustre/users/vvisser/tmp")) {
+  Sys.setenv(TMPDIR="/mnt/lustre/users/vvisser/tmp")
+}
 
 #---------------------------------------------------------
 # Run parameters
@@ -48,6 +52,11 @@ chpc_dir = "/mnt/lustre/users/vvisser/TES_NbS/"
 #   SDM_END              last row; unset means nrow(spp_maxent)
 #   SDM_SKIP_RUN_FILTER  TRUE keeps species that already have output
 #                        in Output/Maxent_run                    (default FALSE)
+#   SDM_SPECIES          comma-separated species (file names without .csv),
+#                        e.g. Clutia_polifolia,Coleus_hadiensis. Runs only
+#                        these, even if already run; SDM_START/END then index
+#                        into this list.
+#   SDM_ROOT             project root (default: the CHPC path)
 #---------------------------------------------------------
 .sdm_arg = function(name, fallback) {
   v = Sys.getenv(name, unset = "")
@@ -131,7 +140,15 @@ spp_maxent$run = NA
 spp_run = list.files(paste0(chpc_dir,"Output/Maxent_run"), recursive = F)
 # Remove run species
 # Remove run species, unless SDM_SKIP_RUN_FILTER is set (see Run parameters, top)
-if (!sdm_skip_run_filter) {
+sdm_species = trimws(strsplit(Sys.getenv("SDM_SPECIES", unset = ""), ",")[[1]])
+sdm_species = sdm_species[nzchar(sdm_species)]
+if (length(sdm_species)) {
+  missing_sp = setdiff(sdm_species, spp_maxent$species)
+  if (length(missing_sp)) stop("SDM_SPECIES not in spp_maxent.csv: ",
+                               paste(missing_sp, collapse = ", "))
+  spp_maxent = spp_maxent[match(sdm_species, spp_maxent$species), ]
+  cat("SDM_SPECIES is set - running only:", paste(sdm_species, collapse = ", "), "\n")
+} else if (!sdm_skip_run_filter) {
   spp_maxent = spp_maxent[!spp_maxent$spp_file%in%spp_run,]
 } else {
   cat("SDM_SKIP_RUN_FILTER is set - species with existing output are NOT skipped\n")
@@ -228,7 +245,7 @@ calculate_importance <- function(model, data, predictors, n_permutations = 10) {
 #******************************************************************************
 #### SDM loop ####
 #******************************************************************************
-# start_time = Sys.time()
+start_time = Sys.time()
 
 # Resolve the loop bounds now that spp_maxent is final.
 # The original scripts hard-coded the start index, which meant that a start
@@ -262,6 +279,9 @@ for(sp in sdm_start:sdm_end){
   # Check which species have run
   spp_run = list.files(paste0(chpc_dir,"Output/Maxent_run"), recursive = F)
   
+  # Note: spp_run holds file names ("<sp>.csv") and sp_name has no extension,
+  # so this check never matches; the filter applied before the loop is the one
+  # that actually skips species already run.
   if(sp_name %in% spp_run) {
     next  #Skip to the next iteration of the species loop
   }
@@ -604,14 +624,19 @@ for(sp in sdm_start:sdm_end){
             results_dat = as.data.frame(do.call(rbind, results_list))
             
             #Write results to file
-            if(b==1){
-              write.csv(results_dat, file = results_folds_file, row.names=F)
-            } else {
-              write.csv(read_csv(results_folds_file, show_col_types = F) %>%
-                          mutate(clim_scen_num = as.character(clim_scen_num)) %>% 
-                          bind_rows(results_dat), 
-                        file = results_folds_file, row.names=F)
-            }
+            # results_list accumulates every fold of every climate stack for
+            # this species, so results_dat is already the complete table.
+            # The original code appended results_dat to the file's existing
+            # contents for b > 1, which re-added every earlier row each time:
+            # the file grew quadratically (e.g. ~500,000 rows instead of
+            # ~1,075 for 43 stacks x 5 reg params x 5 folds). The duplicates
+            # are whole copies of earlier groups, so per-group means (and the
+            # thresholds derived from them) were unaffected, but the repeated
+            # read/rewrite of a 50-60 MB file is slow and is the likely way
+            # Asclepias_macropus ended up with an empty file (job killed
+            # mid-rewrite). Writing results_dat alone gives the same table
+            # without the duplicates.
+            write.csv(results_dat, file = results_folds_file, row.names=F)
           } else {
             counter = counter + 1
           } #End  if(!any(is.na(mx@results)))
@@ -641,6 +666,11 @@ for(sp in sdm_start:sdm_end){
                        p = pa_env$pres_abs, 
                        data = pa_env %>% dplyr::select(names(env_stack_bsl_filter)), 
                        classes = tolower(feats)),
+                     # NOTE: reg_param_best is an INDEX into reg_params, not
+                     # the value, so this fits regmult = 1..5 rather than the
+                     # selected value (0.5, 1, 2, 3, 4). Every species was
+                     # fitted this way; kept as-is so refits stay consistent
+                     # with the existing ~4,000 models.
                      regmult = reg_param_best,
                      addsamplestobackground = T
                      # clamp = T
