@@ -130,6 +130,18 @@ CFG <- list(
   match_vars     = c("n_occ", "range_size"),
   match_nbins    = 5L,                 # quantile bins per numeric matching var
 
+  # Model-quality sensitivity filter (plan section 5.3). NULL = keep every
+  # species. Otherwise a list with any of:
+  #   min_boyce : drop species whose mean CV Boyce index is below this
+  #   min_back  : drop species with fewer background points than this (a proxy
+  #               for a small 500 km buffer / narrow range at 0.25 deg)
+  # Applied to the NbS lists AND the reference pool after the cached matrices
+  # are loaded, so it never triggers a rebuild. Outputs get a "_q..." suffix.
+  # Per-species quality comes from quality_file, built on first use from each
+  # species' SDM_results.csv (a few minutes) and cached.
+  quality_filter = NULL,               # e.g. list(min_boyce = 0.5)
+  quality_file   = "Output/Species_model_quality.csv",
+
   # Pool sizes for the response curve (null C)
   curve_sizes    = c(5, 10, 20, 34, 50, 75, 100, 150, 250, 500, 1000, 2000),
 
@@ -394,7 +406,18 @@ build_presence_matrices <- function(cfg, species, cells_valid, npix,
   if (!force && file.exists(cache_file)) {
     msg("Loading cached presence matrices: ", cache_file)
     obj <- readRDS(cache_file)
-    if (identical(obj$species, species)) return(obj)
+    # obj$species holds only the species that survived the build; species with
+    # incomplete rasters were dropped. Compare against what was REQUESTED.
+    # Caches written before obj$requested existed fall back to the
+    # incomplete_species csv written alongside them.
+    requested <- obj$requested
+    if (is.null(requested)) {
+      inc_file <- file.path(cfg$proj_root, cfg$out_dir,
+                            paste0("incomplete_species_", cfg$region, ".csv"))
+      inc <- if (file.exists(inc_file)) utils::read.csv(inc_file)$species else character(0)
+      requested <- sort(union(obj$species, inc))
+    }
+    if (identical(sort(requested), sort(species))) return(obj)
     msg("  cached species set differs from requested -- rebuilding")
   }
 
@@ -402,6 +425,7 @@ build_presence_matrices <- function(cfg, species, cells_valid, npix,
       "(", length(cfg$deg_future) + 1, " warming levels x ",
       cfg$n_clim_sims, " climate simulations). This is the slow step.")
 
+  requested_species <- species
   worker <- function(sp) read_species_all_levels(sp, cfg, cells_valid)
 
   if (isTRUE(cfg$use_furrr) &&
@@ -479,6 +503,7 @@ build_presence_matrices <- function(cfg, species, cells_valid, npix,
   }
 
   obj <- list(species     = species,
+              requested   = requested_species,
               levels      = levs,
               baseline    = cfg$deg_baseline,
               P           = P,
@@ -779,6 +804,54 @@ fig_ses <- function(summ, out_png,
 ## 10. MAIN -------------------------------------------------------------------
 ###############################################################################
 
+#' Per-species model quality (mean CV AUC and Boyce, presence and background
+#' counts) from each species' SDM_results.csv. Cached to cfg$quality_file.
+load_model_quality <- function(cfg, species) {
+  qf <- file.path(cfg$proj_root, cfg$quality_file)
+  if (file.exists(qf)) {
+    q <- utils::read.csv(qf, stringsAsFactors = FALSE)
+    if (all(species %in% q$species)) return(q)
+    msg("  quality table is missing some species -- rebuilding")
+  }
+  msg("Building model-quality table from SDM_results.csv (one-off) ...")
+  rows <- lapply(species, function(s) {
+    p <- file.path(cfg$proj_root, cfg$model_dir, s, "SDM_results.csv")
+    x <- tryCatch(utils::read.csv(p), error = function(e) NULL)
+    if (is.null(x) || !nrow(x)) {
+      return(data.frame(species = s, num_pres = NA, num_back = NA,
+                        auc = NA, boyce = NA))
+    }
+    data.frame(species = s,
+               num_pres = stats::median(x$num_pres, na.rm = TRUE),
+               num_back = stats::median(x$num_back, na.rm = TRUE),
+               auc      = mean(x$auc,   na.rm = TRUE),
+               boyce    = mean(x$boyce, na.rm = TRUE))
+  })
+  q <- do.call(rbind, rows)
+  utils::write.csv(q, qf, row.names = FALSE)
+  msg("Saved ", qf)
+  q
+}
+
+#' Species that fail cfg$quality_filter. Species with unknown quality fail.
+quality_fails <- function(cfg, species) {
+  qf <- cfg$quality_filter
+  if (is.null(qf) || !length(qf)) return(character(0))
+  q <- load_model_quality(cfg, species)
+  q <- q[match(species, q$species), ]
+  bad <- rep(FALSE, length(species))
+  if (!is.null(qf$min_boyce)) bad <- bad | is.na(q$boyce)    | q$boyce    < qf$min_boyce
+  if (!is.null(qf$min_back))  bad <- bad | is.na(q$num_back) | q$num_back < qf$min_back
+  species[bad]
+}
+
+quality_tag <- function(cfg) {
+  qf <- cfg$quality_filter
+  if (is.null(qf) || !length(qf)) return("")
+  paste0("_q", if (!is.null(qf$min_boyce)) paste0("B", qf$min_boyce) else "",
+         if (!is.null(qf$min_back)) paste0("N", qf$min_back) else "")
+}
+
 main <- function(cfg = CFG, force_rebuild = FALSE) {
 
   set.seed(cfg$seed)
@@ -850,10 +923,26 @@ main <- function(cfg = CFG, force_rebuild = FALSE) {
   pm <- build_presence_matrices(cfg, species, cells_valid, npix,
                                 cache_file, force = force_rebuild)
 
+  # The cache tag is fixed above; everything written from here on also carries
+  # the quality-filter suffix, so filtered runs never overwrite the main run.
+  qtag <- quality_tag(cfg)
+  dropped_q <- quality_fails(cfg, pm$species)
+  if (nzchar(qtag)) {
+    msg("Quality filter ", qtag, ": dropping ", length(dropped_q), " of ",
+        length(pm$species), " species from NbS lists and reference pool")
+    utils::write.csv(data.frame(species = dropped_q),
+                     file.path(out_dir, paste0("quality_dropped_", tag, qtag, ".csv")),
+                     row.names = FALSE)
+  }
+  tag <- paste0(tag, qtag)
+  keep_sp <- setdiff(pm$species, dropped_q)
+
   sp_index <- stats::setNames(seq_along(pm$species), pm$species)
-  nbs_idx  <- lapply(nbs$lists, function(v) unname(sp_index[v[v %in% pm$species]]))
+  nbs_idx  <- lapply(nbs$lists, function(v) unname(sp_index[v[v %in% keep_sp]]))
   nbs_idx  <- nbs_idx[lengths(nbs_idx) >= 2]
-  pool_idx <- unname(sp_index[pool_species[pool_species %in% pm$species]])
+  pool_idx <- unname(sp_index[pool_species[pool_species %in% keep_sp]])
+  msg("NbS pool sizes used: ",
+      paste(names(nbs_idx), lengths(nbs_idx), sep = "=", collapse = ", "))
   msg("Reference pool: ", length(pool_idx), " species")
 
   ## -- 10.4 covariates for matched draws ------------------------------------
@@ -905,8 +994,9 @@ main <- function(cfg = CFG, force_rebuild = FALSE) {
             terra::values(r) <- NA_real_
             r[cells_valid] <- res[[m]]$ses
             fn <- file.path(out_dir, "rasters",
-                            sprintf("SES_%s_%s_%s_%s.tif", m,
-                                    gsub("[^A-Za-z]", "", nm), deg, cfg$region))
+                            sprintf("SES_%s_%s_%s_%s%s.tif", m,
+                                    gsub("[^A-Za-z]", "", nm), deg, cfg$region,
+                                    qtag))
             terra::writeRaster(r, fn, overwrite = TRUE)
           }
         }
