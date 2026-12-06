@@ -33,16 +33,17 @@ pipeline_config <- function() {
     buffer_m      = 500000,     # geodesic distance from nearest presence
     background    = "target_group",  # or "uniform" (sensitivity test)
 
-    ## ---- model (design section 3, Q1) --------------------------------------
+    ## ---- model (design section 3, Q1, Q13) ---------------------------------
     features      = "lqp",
-    reg_grid      = c(0.25, 0.5, 1, 2, 3, 4),
+    reg_grid      = c(0.5, 1, 1.5, 2, 3, 4, 6, 8),   # design Q13
+    aicc_check    = FALSE,      # AICc selection as well (pilot sensitivity, Q13)
     corcut        = 0.7,        # covsel collinearity cut-off
     force_vars    = "Accessibility",
     zero_vars     = "Accessibility",   # set to 0 for every projection
 
     ## ---- cross-validation (design section 3, B3) ---------------------------
-    folds_try     = c(5, 4),
-    min_pres_fold = 6,
+    folds_try     = c(5, 4, 3),   # design Q14
+    min_pres_fold = 5,          # design Q14
     block_size_m  = 50000,
     cv_iterations = 50,
     seed          = 1

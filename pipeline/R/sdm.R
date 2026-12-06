@@ -27,12 +27,64 @@ fit_maxnet <- function(p, data, regmult, features) {
   if (is.null(m) || length(m$betas) == 0) NULL else m
 }
 
-#' Rank AUC, max-sens+spec threshold and Boyce for one test fold.
-eval_fold <- function(pred, obs) {
+#' 10th-percentile training-presence threshold, as ENMeval's calc.10p: the
+#' value that 10 % of training presences fall below.
+thr_10p <- function(train_pres) {
+  s <- sort(train_pres, decreasing = TRUE)
+  n <- length(s)
+  s[if (n < 10) floor(n * 0.9) else ceiling(n * 0.9)]
+}
+
+#' Rank AUC, max-sens+spec threshold, Boyce and OR10 for one test fold.
+eval_fold <- function(pred, obs, train_pres) {
   p <- pred[obs == 1]; a <- pred[obs == 0]
   e <- evalu8(p = p, a = a)
   c(auc = e$auc, thr = unname(threshold(e, stat = "spec_sens")),
-    boyce = evalContBoyce(pres = p, contrast = a))
+    boyce = evalContBoyce(pres = p, contrast = a),
+    or10 = mean(p < thr_10p(train_pres)))
+}
+
+#' Multiplier selection (design Q13): keep the multipliers whose mean OR10 is
+#' within one SE of the lowest; among those, take the highest multiplier whose
+#' mean AUC is within one SE of the best. `cv` has one row per stack x
+#' multiplier x fold. SEs are across folds, after averaging over stacks within
+#' each fold.
+select_regmult <- function(cv) {
+  per_fold <- stats::aggregate(cbind(auc, or10) ~ regmult + fold, cv, mean,
+                               na.action = stats::na.pass, na.rm = TRUE)
+  by_m <- do.call(rbind, lapply(split(per_fold, per_fold$regmult), function(d) {
+    data.frame(regmult = d$regmult[1],
+               or10 = mean(d$or10, na.rm = TRUE),
+               or10_se = stats::sd(d$or10, na.rm = TRUE) / sqrt(sum(!is.na(d$or10))),
+               auc = mean(d$auc, na.rm = TRUE),
+               auc_se = stats::sd(d$auc, na.rm = TRUE) / sqrt(sum(!is.na(d$auc))))
+  }))
+  boyce <- stats::aggregate(boyce ~ regmult, cv, mean,
+                            na.action = stats::na.pass, na.rm = TRUE)
+  by_m$boyce <- boyce$boyce[match(by_m$regmult, boyce$regmult)]
+  by_m <- by_m[order(by_m$regmult), ]
+  ok <- by_m[!is.na(by_m$or10) & !is.na(by_m$auc), ]
+  if (nrow(ok) == 0) return(list(best = NA, by_regmult = by_m))
+  se0  <- function(x) ifelse(is.na(x), 0, x)
+  low  <- ok[which.min(ok$or10), ]                        # step 2
+  tied <- ok[ok$or10 <= low$or10 + se0(low$or10_se) + 1e-9, ]
+  top  <- tied[which.max(tied$auc), ]                     # step 3
+  keep <- tied[tied$auc >= top$auc - se0(top$auc_se) - 1e-9, ]
+  by_m$selected <- by_m$regmult == max(keep$regmult)
+  list(best = max(keep$regmult), by_regmult = by_m)
+}
+
+#' AICc of a maxnet fit (Warren & Seifert 2011), as ENMeval: raw output
+#' normalised over presences + background, k = non-zero coefficients,
+#' NA where k >= n - 1. Pilot sensitivity only (design Q13).
+aicc_maxnet <- function(mod, env, pres_abs) {
+  if (is.null(mod)) return(NA_real_)
+  raw <- predict(mod, env, type = "exponential")[, 1]
+  raw <- raw / sum(raw)
+  ll  <- sum(log(raw[pres_abs == 1]))
+  k   <- length(mod$betas); n <- sum(pres_abs == 1)
+  if (k >= n - 1) return(NA_real_)
+  2 * k - 2 * ll + 2 * k * (k + 1) / (n - k - 1)
 }
 
 ## ---------------------------------------------------------------------------
@@ -106,32 +158,55 @@ sdm_tune <- function(prep, cfg, stacks) {
   if (prep$status != "ok") return(skip(prep))
   pa   <- prep$pa
   base <- stacks[stacks$level == cfg$baseline, ]
-  rows <- list()
+  na_res <- c(auc = NA, thr = NA, boyce = NA, or10 = NA)
+  rows <- list(); aic_rows <- list()
   for (i in seq_len(nrow(base))) {
     env <- stack_values(base$file[i], pa$cell)[, prep$vars, drop = FALSE]
     for (m in cfg$reg_grid) {
       for (f in sort(unique(pa$fold))) {
         tr <- pa$fold != f
         mod <- fit_maxnet(pa$pres_abs[tr], env[tr, , drop = FALSE], m, cfg$features)
-        res <- if (is.null(mod)) c(auc = NA, thr = NA, boyce = NA) else {
+        res <- if (is.null(mod)) na_res else tryCatch({
           pr <- predict(mod, env[!tr, , drop = FALSE], type = "cloglog")[, 1]
-          tryCatch(eval_fold(pr, pa$pres_abs[!tr]),
-                   error = function(e) c(auc = NA, thr = NA, boyce = NA))
-        }
+          tp <- predict(mod, env[tr & pa$pres_abs == 1, , drop = FALSE],
+                        type = "cloglog")[, 1]
+          eval_fold(pr, pa$pres_abs[!tr], tp)
+        }, error = function(e) na_res)
         rows[[length(rows) + 1]] <- data.frame(sim = base$sim[i], regmult = m,
                                                fold = f, t(res))
       }
+      if (isTRUE(cfg$aicc_check)) {                       # Q13 sensitivity
+        full <- fit_maxnet(pa$pres_abs, env, m, cfg$features)
+        aic_rows[[length(aic_rows) + 1]] <- data.frame(
+          sim = base$sim[i], regmult = m,
+          aicc = aicc_maxnet(full, env, pa$pres_abs))
+      }
     }
   }
-  cv <- do.call(rbind, rows)
-  by_m <- stats::aggregate(cbind(auc, boyce) ~ regmult, cv, mean, na.rm = TRUE)
-  best <- by_m$regmult[which.max(by_m$auc)]
+  cv  <- do.call(rbind, rows)
+  sel <- select_regmult(cv)
+  best <- sel$best; by_m <- sel$by_regmult
+  if (is.na(best))
+    return(list(species = prep$species, status = "tuning_failed", cv = cv,
+                by_regmult = by_m))
+
+  # AICc choice, pooled: lowest mean AICc over stacks (multipliers with any NA
+  # are out, as in ENMeval)
+  regmult_aicc <- NA
+  if (length(aic_rows)) {
+    aic <- do.call(rbind, aic_rows)
+    a_m <- stats::aggregate(aicc ~ regmult, aic, mean, na.action = stats::na.pass)
+    by_m$aicc <- a_m$aicc[match(by_m$regmult, a_m$regmult)]
+    if (any(!is.na(by_m$aicc))) regmult_aicc <- by_m$regmult[which.min(by_m$aicc)]
+  }
+
   # threshold per stack: mean over folds at the chosen multiplier (A4)
   thr <- stats::aggregate(thr ~ sim, cv[cv$regmult == best, ], mean, na.rm = TRUE)
+  b <- by_m[by_m$regmult == best, ]
   list(species = prep$species, status = "ok", regmult = best,
+       regmult_aicc = regmult_aicc,
        cv = cv, by_regmult = by_m,
-       auc = by_m$auc[by_m$regmult == best],
-       boyce = by_m$boyce[by_m$regmult == best],
+       auc = b$auc, boyce = b$boyce, or10 = b$or10,
        thresholds = stats::setNames(thr$thr, thr$sim))
 }
 
@@ -234,6 +309,8 @@ sdm_summary <- function(prep, tune, proj, bin, cfg) {
                   regmult = if (is.null(tune$regmult)) NA else tune$regmult,
                   cv_auc = if (is.null(tune$auc)) NA else tune$auc,
                   cv_boyce = if (is.null(tune$boyce)) NA else tune$boyce,
+                  cv_or10 = if (is.null(tune$or10)) NA else tune$or10,
+                  regmult_aicc = if (is.null(tune$regmult_aicc)) NA else tune$regmult_aicc,
                   failed_fits = length(proj$failed_fits))
   if (bin$status == "ok") {
     for (l in cfg$levels) {

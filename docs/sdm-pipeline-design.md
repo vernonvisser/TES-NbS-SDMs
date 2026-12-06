@@ -66,7 +66,7 @@ Decided (fixes):
 | Item | Decision |
 |---|---|
 | Final-model multiplier | the selected **value**: `reg_params[best]` |
-| Tuning | once per species, **pooled over all baseline stacks**: the multiplier with the highest mean CV AUC across every stack × fold (Q1) |
+| Tuning | once per species, **pooled over all baseline stacks** (Q1). Selection is sequential (Q13): keep the multipliers whose mean OR10 on the spatial test folds is within one SE of the lowest; among those, take the highest multiplier whose mean test AUC is within one SE of the best. AICc selection is a pilot-only sensitivity check |
 | Minimum presences | **25** (after de-duplication to one per cell). v1 used 20 (Q2) |
 | Occurrences | **fresh GBIF and BIEN download**, cleaned by the corrected cleaning targets (Q5, Q8) |
 | Background | target-group background without replacement: every cell in the buffer with ≥ 1 target-group record, once (Q10) |
@@ -81,10 +81,10 @@ Decided (fixes):
 | Pairing across levels | by simulation number, carried in layer names, never by position (register A1) |
 | Land mask | every projection masked by `rastNA` (register A14) |
 | Buffer | geodesic 500 km (`sf_use_s2(TRUE)`, distance in metres), not 4.48° planar (C2) |
-| Fold check | ≥ 6 presences per fold for every species, not only those with > 25 presences; a species that fails is reported, not silently cross-validated on fewer folds (B3) |
+| Fold check | 50 km spatial blocks, trying 5, then 4, then 3 folds; every fold must hold ≥ 5 presences, for every species, not only those with > 25 presences (B3, Q14). The fold count used is recorded per species; a species that fails all three is reported, never cross-validated on random folds |
 | Per-species state | each species runs in its own target, so nothing carries over between species (B7) |
 | Quality checks | per species: layer counts per level, share of cells with MESS ≥ 0 at baseline (fail if 0), non-empty binary maps; failures listed in one table |
-| Multiplier grid | `c(0.25, 0.5, 1, 2, 3, 4)`; 0.5 was the most common choice, so the grid is extended below it |
+| Multiplier grid | `c(0.5, 1, 1.5, 2, 3, 4, 6, 8)` (Q13). The timing run used `c(0.25, 0.5, 1, 2, 3, 4)` and AUC selection picked 0.25 for every species. Revisit after the pilot: extend upward if many species pick 8, drop low values if almost none pick 0.5 |
 | Threshold | max sensitivity + specificity, from CV at the selected multiplier, applied to final models fitted with that same multiplier |
 | Variable importance | baseline stack only, 10 permutations |
 
@@ -93,8 +93,9 @@ Kept from v1 (unchanged unless revisited):
 - Maxnet, features LQP, `addsamplestobackground = TRUE`.
 - Collinearity filter: `covsel`, |r| < 0.7, Accessibility always kept and set to
   0 for projection.
-- Spatial CV: `blockCV`, 50 km blocks, 5 folds, falling back to 4; species that
-  can't be split are not modelled (as now).
+- Spatial CV: `blockCV`, 50 km blocks, 5 folds, falling back to 4 and now
+  also to 3, with at least 5 presences per fold (Q14); species that can't be
+  split are not modelled (as now).
 - MESS from the variables in the model, MESS < 0 masked to NA (now computed
   per projection; see Q4).
 
@@ -168,6 +169,31 @@ The pipeline checks these counts and fails loudly if a species falls short.
 2. **Pilot.** ~150 species, stratified by chosen multiplier, number of presences
    and Boyce, through the whole pipeline. Compare with v1 (range change, turnover,
    NbS summaries). This is the manuscript's sensitivity analysis.
+
+   **Tuning-subset check.** The pilot also decides whether the full run can
+   select the multiplier on a subset of baseline stacks instead of all 36
+   (Q1). Tuning is about 93 % of compute, and pooled tuning asks the same
+   question 36 times on the same presences, background and folds. Only the
+   climate values differ, and they are 36 downscalings of the same baseline
+   period. Not decided; the pilot provides the evidence.
+   - **Subset.** 12 baseline stacks, fixed in `pipeline_config()` before the
+     pilot runs, chosen to cover every GCM and every RCM among the 36 stacks.
+     Never chosen per species or after seeing results.
+   - **Comparison.** Pilot species are tuned on all 36 stacks as specified.
+     The selection rule (Q13) is then re-applied to the CV table restricted to
+     the 12 subset stacks. This needs no extra fits. Report: the share of
+     species whose selected multiplier agrees; for those that disagree, the
+     difference in pooled CV OR10, AUC and Boyce, and in baseline range size
+     and range change at +2 and +4 °C.
+   - **Adopt if** the multiplier agrees for ≥ 95 % of pilot species and the
+     disagreements make no material difference to range change. Otherwise,
+     keep all 36 stacks.
+   - **If adopted.** Only selection uses the subset. The other 24 stacks
+     still get CV at the selected multiplier, because each stack's threshold
+     comes from its CV folds (Threshold, §3). Every stack still gets a final
+     model and projections. On the Q13 grid that is 12 × 8 × 5 + 24 × 5 = 600
+     CV fits per species instead of 1,440 (about 2.4× less tuning). The
+     methods text is one sentence plus the agreement statistic.
 3. **Full run.** All species.
 4. **Post-processing and figures** from the new outputs only.
 
@@ -175,10 +201,13 @@ The pipeline checks these counts and fails loudly if a species falls short.
 
 ### Q1. Which stack(s) to tune on — decided: pooled
 
-One multiplier per species, chosen by mean CV AUC over all baseline stacks ×
-folds, then used for every stack's final model and threshold. Cost is close to
-v1's (36 stacks × 6 multipliers × 5 folds = 1,080 CV fits per species, against
-1,075 in v1), and it removes the stack-to-stack selection noise.
+One multiplier per species, chosen from the CV results pooled over all
+baseline stacks × folds, then used for every stack's final model and
+threshold. This removes the stack-to-stack selection noise. The selection
+criterion was originally mean CV AUC; it is now the sequential OR10 → AUC rule
+in Q13. With the 6-value grid this was 36 stacks × 6 multipliers × 5 folds =
+1,080 CV fits per species (against 1,075 in v1); the 8-value grid in Q13 makes
+it 1,440.
 
 ### Q2. Minimum presences — decided: 25
 
@@ -471,3 +500,138 @@ What it means for the pipeline:
   Madagascar-specific native status, the Madagascar pools and `region = "mdg"`
   are no longer used.
 - Dual-use species (Q8) are counted on the mainland only (154 in v1).
+
+### Q13. Multiplier selection criterion — decided: OR10 then AUC, each within one SE
+
+**Problem.** In the 10-species timing run (build step 1, 2026-12-04), selection
+by highest mean CV AUC picked the smallest multiplier in the grid (0.25) for
+all 8 species that were fitted. *Oxalis eckloniana* (27 presences) scored CV
+AUC 0.98 with CV Boyce 0.16, which is a sign of overfitting. With background
+points rather than absences, AUC partly reflects how widespread the species is
+relative to the study area, and it tends to reward complex models (Lobo et al.
+2008; Jiménez-Valverde 2012).
+
+**Decision.**
+1. For each multiplier, compute on every stack × spatial test fold:
+   - **OR10**: the omission rate on the test presences at the 10th-percentile
+     training-presence threshold. The threshold is the predicted value that
+     10 % of the fold's training presences fall below.
+   - **Test AUC**, as now.
+   Pool by taking the mean over all baseline stacks × folds (Q1).
+2. Keep the multipliers whose **mean OR10 is within one standard error of the
+   lowest** mean OR10. The SE is that of the lowest-OR10 multiplier, computed
+   across folds after averaging over stacks within each fold.
+3. Among those, find the highest mean test AUC. Take the **highest multiplier
+   whose mean test AUC is within one standard error of that best value** (SE
+   computed the same way).
+   This "one-standard-error rule" (Breiman et al. 1984; Hastie et al., *The
+   Elements of Statistical Learning*) prefers the simpler model when scores are
+   indistinguishable. It is applied at both steps.
+
+   *Revised 2026-12-06.* Step 2 first read "keep the multipliers with the lowest
+   mean OR10", expecting ties to be common because a fold's OR10 only takes a
+   few values with about 6 test presences. Averaging over 36 stacks makes the
+   means continuous, so exact ties almost never happen and the AUC step never
+   ran. On *Oxalis eckloniana* that rule picked 8, the top of the grid, on noise:
+   mean OR10 ranged 0.20–0.28 across multipliers against SEs of 0.07–0.15. With
+   the tolerance, all eight multipliers pass step 2 and step 3 picks 4, close to
+   the AICc choice (3) and the CV Boyce peak (3).
+4. **Grid** `c(0.5, 1, 1.5, 2, 3, 4, 6, 8)`, extended upward from the timing-run
+   grid. After the pilot, extend it further if many species pick 8, and drop
+   low values if almost none pick 0.5.
+5. **Sensitivity (pilot only).** Also select by AICc (Warren & Seifert 2011),
+   computed on full-data fits per baseline stack, with the number of non-zero
+   coefficients as *k*. AICc is NA where *k* ≥ n − 1. Report how often the two
+   rules agree, and how much range change and turnover differ between them.
+   AICc is not the main rule for three reasons. It ignores the spatial blocks
+   and so the spatial autocorrelation they control for. It measures fit, not
+   predictive or transfer performance (Velasco & González-Salazar 2019). And it
+   is undefined for lightly regularised models of species with 25–40 presences,
+   because LQP on 14 variables allows up to about 119 parameters, which quietly
+   forces simpler models for small species.
+
+**Why this rule.**
+- Radosavljevic & Anderson (2014) showed that, with spatially independent test
+  data, omission rates detect overfitting that test AUC misses. They recommend
+  tuning on them with spatial partitions, which is the blockCV setup used here.
+- OR10 followed by validation AUC is the sequential criterion used as the
+  worked example in ENMeval (Muscarella et al. 2014; Kass et al. 2021), and it
+  is widely used in Maxent studies.
+- The paper's results are projections to +4 °C. Over-complex Maxent models
+  transfer poorly to new climates (Warren et al. 2014; Moreno-Amat et al. 2015;
+  Merow et al. 2014; Yates et al. 2018). This is the main argument against
+  selecting on AUC alone, and for the one-SE preference for simplicity.
+- The best multiplier varies by species and is often above the default (Anderson
+  & Gonzalez 2011; Shcheglovitova & Anderson 2013), which supports per-species
+  tuning and a grid that reaches well above 1.
+
+**Cost.** 8 multipliers instead of 6 adds a third to tuning. Tuning was 93 % of
+the timing run's compute, with an extrapolated full run of about 1,800
+core-hours on the old grid. Tuning on a fixed subset of baseline stacks would
+offset this; that is a separate decision, not taken here. The pilot tests it
+(§7, tuning-subset check).
+
+**Threshold.** Unchanged: max sensitivity + specificity from CV at the selected
+multiplier. OR10 is used only to select the multiplier.
+
+**References** (from memory, so check volumes and pages before they go into the
+manuscript):
+Anderson & Gonzalez 2011, *Ecol. Model.*; Breiman et al. 1984, *Classification
+and Regression Trees*; Hastie, Tibshirani & Friedman, *The Elements of
+Statistical Learning*; Jiménez-Valverde 2012, *Global Ecol. Biogeogr.*;
+Kass et al. 2021, *Methods Ecol. Evol.*; Lobo et al. 2008, *Global Ecol.
+Biogeogr.*; Merow et al. 2014, *Ecography*; Moreno-Amat et al. 2015, *Ecol.
+Model.*; Muscarella et al. 2014, *Methods Ecol. Evol.*; Radosavljevic &
+Anderson 2014, *J. Biogeogr.*; Shcheglovitova & Anderson 2013, *Ecol. Model.*;
+Velasco & González-Salazar 2019, *Ecol. Inform.*; Warren & Seifert 2011, *Ecol.
+Appl.*; Warren et al. 2014, *Divers. Distrib.*; Yates et al. 2018, *Trends
+Ecol. Evol.*
+
+### Q14. Species that can't be split into spatial folds — decided: fall back to 3 folds, ≥ 5 presences per fold
+
+**Problem.** In the timing run, 2 of the 3 species with fewer than 30
+presences failed fold assignment (5 folds, else 4, each with ≥ 6 presences).
+A check of fold assignment alone across all 3,523 eligible species (v1
+occurrences, the pipeline's buffer, target-group background, 50 km blocks and
+seed; 2026-12-06) found:
+
+| Outcome (≥ 6 presences per fold) | Species | Presences, median (range) |
+|---|---|---|
+| fewer than 25 presences | 631 | not modelled (Q2) |
+| 5 folds | 2,117 | 61 (32–472) |
+| 4 folds | 569 | 32 (25–48) |
+| 3 folds | 203 | 25 (25–35) |
+| fails at 3 folds | 3 | 25 |
+
+So the v1 rule would drop 206 of 2,892 species (7 %). The losses are not
+random: 204 are native species in the restoration pool, and species with an
+occurrence centroid in the southwestern Cape (west of 25° E, south of 30° S)
+fail at 12.3 %, against 5.6 % elsewhere. Dropping them would bias the
+restoration results against small-range Cape species, the ones most likely to
+lose climatic suitability. The 3 that fail at 3 folds (*Acridocarpus
+natalitius*, *Ehrharta delicatula*, *Solanum goetzei*) each have 5 presences
+in their smallest fold.
+
+**Decision.**
+- Fall back to **3 folds** with the same 50 km blocks, and lower the per-fold
+  minimum from 6 to **5** presences. Every species with ≥ 25 presences then
+  gets spatial-block CV; none is dropped at this step on the v1 occurrences.
+- The fold count used is recorded in `model_summary.csv`. The sensitivity
+  analysis repeats the main results without the 3-fold species.
+- Not adopted: smaller blocks or random folds as a fallback. Blocks should be
+  at least as large as the residual spatial autocorrelation (Roberts et al.
+  2017; Valavi et al. 2019), and random folds overstate performance (Hijmans
+  2012). Either would give the failing species more optimistic CV scores than
+  the rest. Jackknife (leave-one-out; Pearson et al. 2007; Shcheglovitova &
+  Anderson 2013) is the established small-sample alternative but is not
+  needed now that 3 folds works for every species.
+- The 6-per-fold minimum was a project choice, not a literature value; 5 keeps
+  every test fold large enough for OR10 (Q13) to take more than two values.
+
+**Recheck** with the fresh occurrences (Q5): if species fail at 3 folds there,
+they are reported and the jackknife fallback is reconsidered.
+
+**References** (from memory, check before the manuscript): Hijmans 2012,
+*Ecology*; Pearson et al. 2007, *J. Biogeogr.*; Roberts et al. 2017,
+*Ecography*; Shcheglovitova & Anderson 2013, *Ecol. Model.*; Valavi et al.
+2019, *Methods Ecol. Evol.*
