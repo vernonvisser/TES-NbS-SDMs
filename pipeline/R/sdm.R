@@ -154,7 +154,7 @@ sdm_prep <- function(species, cfg, stacks) {
 ## ---------------------------------------------------------------------------
 ## 2. Tuning: one multiplier per species, pooled over all baseline stacks (Q1)
 ## ---------------------------------------------------------------------------
-sdm_tune <- function(prep, cfg, stacks) {
+sdm_tune <- function(prep, cfg, stacks, subset_sims = NULL) {
   if (prep$status != "ok") return(skip(prep))
   pa   <- prep$pa
   base <- stacks[stacks$level == cfg$baseline, ]
@@ -203,8 +203,12 @@ sdm_tune <- function(prep, cfg, stacks) {
   # threshold per stack: mean over folds at the chosen multiplier (A4)
   thr <- stats::aggregate(thr ~ sim, cv[cv$regmult == best, ], mean, na.rm = TRUE)
   b <- by_m[by_m$regmult == best, ]
+  # tuning-subset check (design section 7): the same rule on the fixed
+  # 12-stack subset of the CV table; no extra fits
+  regmult_subset <- if (length(subset_sims))
+    select_regmult(cv[cv$sim %in% subset_sims, ])$best else NA
   list(species = prep$species, status = "ok", regmult = best,
-       regmult_aicc = regmult_aicc,
+       regmult_aicc = regmult_aicc, regmult_subset = regmult_subset,
        cv = cv, by_regmult = by_m,
        auc = b$auc, boyce = b$boyce, or10 = b$or10,
        thresholds = stats::setNames(thr$thr, thr$sim))
@@ -311,6 +315,7 @@ sdm_summary <- function(prep, tune, proj, bin, cfg) {
                   cv_boyce = if (is.null(tune$boyce)) NA else tune$boyce,
                   cv_or10 = if (is.null(tune$or10)) NA else tune$or10,
                   regmult_aicc = if (is.null(tune$regmult_aicc)) NA else tune$regmult_aicc,
+                  regmult_subset = if (is.null(tune$regmult_subset)) NA else tune$regmult_subset,
                   failed_fits = length(proj$failed_fits))
   if (bin$status == "ok") {
     for (l in cfg$levels) {

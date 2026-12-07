@@ -5,8 +5,8 @@
 #   setwd("pipeline"); targets::tar_make()
 # The store lives on local disk (see _targets.yaml), never in Dropbox.
 #
-# Current stage: build step 1 (timing). The species list is the 10-species
-# timing set and occurrences are the v1 cleaned files (STAND-IN; see
+# Current stage: build step 2 (pilot, cfg$species_set). The species list is the
+# ~150-species pilot and occurrences are the v1 cleaned files (STAND-IN; see
 # R/config.R). The occurrence download, WCVP status, corrected flags,
 # post-processing and null models are added as later stages.
 #******************************************************************************
@@ -32,11 +32,15 @@ list(
   tar_target(scenario_file, rp(cfg, cfg$scenario_file), format = "file"),
   tar_target(stacks, stack_table(cfg, scenario_file)),
 
-  tar_target(species, timing_species(cfg)),
+  tar_target(tune_subset, tune_subset_sims(cfg, scenario_file, stacks)),
+  tar_target(species, switch(cfg$species_set,
+                             timing = timing_species(cfg),
+                             pilot  = pilot_species(cfg),
+                             all    = stop("full run not yet enabled (design section 7)"))),
 
   tar_target(prep, sdm_prep(species, cfg, stacks),
              pattern = map(species), iteration = "list"),
-  tar_target(tune, sdm_tune(prep, cfg, stacks),
+  tar_target(tune, sdm_tune(prep, cfg, stacks, tune_subset),
              pattern = map(prep), iteration = "list"),
   tar_target(proj, sdm_fit_project(prep, tune, cfg, stacks),
              pattern = map(prep, tune), iteration = "list"),

@@ -21,6 +21,7 @@ pipeline_config <- function() {
     scenario_file = "Output/Predictors/scenario_names.csv",
     quality_file  = "Output/Species_model_quality.csv",  # v1, timing set only
     species_file  = "Output/Species_list/Species_list_scenarios.csv",
+    species_set   = "pilot",    # "timing" (step 1), "pilot" (step 2), "all" (step 3)
 
     ## ---- climate simulations (design Q7) ----------------------------------
     drop_models   = "HadGEM2-ES",           # matched against scenario names
@@ -36,7 +37,8 @@ pipeline_config <- function() {
     ## ---- model (design section 3, Q1, Q13) ---------------------------------
     features      = "lqp",
     reg_grid      = c(0.5, 1, 1.5, 2, 3, 4, 6, 8),   # design Q13
-    aicc_check    = FALSE,      # AICc selection as well (pilot sensitivity, Q13)
+    aicc_check    = TRUE,       # AICc selection as well (pilot sensitivity, Q13);
+                                # FALSE for the full run
     corcut        = 0.7,        # covsel collinearity cut-off
     force_vars    = "Accessibility",
     zero_vars     = "Accessibility",   # set to 0 for every projection

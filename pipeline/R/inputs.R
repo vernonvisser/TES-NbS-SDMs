@@ -62,3 +62,67 @@ timing_species <- function(cfg, n = 10) {
   mid  <- rest[round(seq(0.2, 0.8, length.out = n - length(unique(pick))) * length(rest))]
   unique(c(pick, mid))[seq_len(n)]
 }
+
+#' Pilot species (design section 7, step 2): ~n species stratified by
+#' presence count and v1 Boyce (tercile x tercile), plus up to `per_pool` from
+#' each small NbS pool so every pool the paper reports is represented.
+#' v1's chosen multiplier is not used as a stratum: v1 indexed regmult wrongly
+#' (register A3), so its values are not the multipliers actually fitted.
+#' Deterministic (cfg$seed).
+pilot_species <- function(cfg, n = 150, per_pool = 6) {
+  q  <- utils::read.csv(rp(cfg, cfg$quality_file), stringsAsFactors = FALSE)
+  q  <- q[q$species %in% eligible_species(cfg) & q$num_pres >= cfg$min_pres, ]
+  sc <- utils::read.csv(rp(cfg, cfg$species_file), stringsAsFactors = FALSE)
+  sc$sp <- gsub(" ", "_", sc$name); sc <- sc[!duplicated(sc$sp), ]
+  sc <- sc[sc$sp %in% q$species, ]
+  nat <- as.logical(sc$native_afr) %in% TRUE
+  pools <- list(
+    afforestation_alien = sc$sp[sc$NbS_afforestation %in% 1 & !nat],
+    afforestation_native = sc$sp[sc$NbS_afforestation %in% 1 & nat],
+    agroforestry_alien  = sc$sp[sc$NbS_agroforestry %in% 1 & !nat],
+    agroforestry_native = sc$sp[sc$NbS_agroforestry %in% 1 & nat])
+  set.seed(cfg$seed)
+  pick <- unique(unlist(lapply(pools, function(p)
+    if (length(p) <= per_pool) p else sample(sort(p), per_pool))))
+  tert <- function(x) cut(x, stats::quantile(x, c(0, 1/3, 2/3, 1), na.rm = TRUE),
+                          include.lowest = TRUE, labels = FALSE)
+  q$stratum <- paste(tert(q$num_pres), tert(q$boyce))
+  rest <- q[!q$species %in% pick & !is.na(q$boyce), ]
+  rest <- rest[order(rest$species), ]
+  per  <- ceiling((n - length(pick)) / length(unique(rest$stratum)))
+  more <- unlist(lapply(split(rest$species, rest$stratum), function(s)
+    if (length(s) <= per) s else sample(s, per)))
+  sort(unique(c(pick, more)))[seq_len(min(n, length(unique(c(pick, more)))))]
+}
+
+#' The fixed 12-stack tuning subset (design section 7, tuning-subset check):
+#' baseline stacks chosen to cover every driving GCM and every RCM, one stack
+#' per GCM-RCM pair, RCP8.5 preferred (the two RCP baselines of a pair are
+#' near-identical). Greedy cover in file order, then filled to n with the
+#' pairs whose GCM is least represented. Depends only on the scenario file, so
+#' it is fixed before any result exists.
+tune_subset_sims <- function(cfg, scenario_file, stacks, n = 12) {
+  sc <- utils::read.csv(scenario_file, stringsAsFactors = FALSE)
+  sc$sim <- seq_len(nrow(sc))
+  # scenario = "<RCM>-<GCM>"; column global_model holds the RCM, regional_model the GCM
+  sc$rcm <- sc$global_model; sc$gcm <- sc$regional_model
+  sc <- sc[sc$sim %in% stacks$sim[stacks$level == cfg$baseline], ]
+  sc <- sc[order(sc$rcp != "rcp85", sc$sim), ]
+  sc <- sc[!duplicated(paste(sc$rcm, sc$gcm)), ]
+  sc <- sc[order(sc$sim), ]
+  chosen <- integer(0)
+  repeat {
+    cov <- sc[sc$sim %in% chosen, ]
+    gain <- (!sc$gcm %in% cov$gcm) + (!sc$rcm %in% cov$rcm)
+    gain[sc$sim %in% chosen] <- 0
+    if (max(gain) == 0) break
+    chosen <- c(chosen, sc$sim[which.max(gain)])
+  }
+  while (length(chosen) < n) {
+    left <- sc[!sc$sim %in% chosen, ]
+    used <- table(factor(sc$gcm[sc$sim %in% chosen], levels = unique(sc$gcm)))
+    left <- left[order(used[left$gcm], left$sim), ]
+    chosen <- c(chosen, left$sim[1])
+  }
+  sort(chosen)
+}
