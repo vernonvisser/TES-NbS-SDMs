@@ -27,13 +27,14 @@ for provenance and the v1-vs-v2 comparison.
 
 | File | Status | What it is |
 |---|---|---|
-| `pipeline/_targets.R` | **LIVE** | Target definitions: one dynamic branch per species through prep → tune → fit/project/MESS → binary → summary. Currently at build step 1 (10-species timing set). |
+| `pipeline/_targets.R` | **LIVE** | Target definitions: one dynamic branch per species through prep → tune → fit/project/MESS (accessible area) → three-state binary → summary. Currently at build step 2 (150-species pilot; `species_set` in config). |
 | `pipeline/_targets.yaml` | **LIVE** | Puts the store at `C:/sdm_v2/_targets`. |
 | `pipeline/R/config.R` | **LIVE** | Every modelling setting from the design doc. Marks the v1 inputs still used as stand-ins. |
-| `pipeline/R/inputs.R` | **LIVE** | Climate-stack table (HadGEM2-ES dropped, counts checked), grid template, species eligibility, timing-set selection. |
+| `pipeline/R/inputs.R` | **LIVE** | Climate-stack table (HadGEM2-ES dropped, counts checked), grid template, species eligibility, timing-set and pilot selection, 12-stack tuning subset. |
 | `pipeline/R/sdm.R` | **LIVE** | Per-species steps. |
 | `pipeline/R/mess.R` | **LIVE** | Vectorised MESS (same definition as dismo / v1 `MESS.R`). |
 | `pipeline/R/eval_dismo.R` | **UTILITY** | Copy of v1 `Code/functions_dismo.R` (AUC, thresholds, Boyce), so the pipeline is self-contained. |
+| `pipeline/sens_multiplier.R` | **LIVE** | Pilot sensitivity (design Q13, §7): re-projects pilot species at the AICc and 12-stack-subset multipliers where they differ from the main rule, reading the targets store without rebuilding; writes `C:/sdm_v2/sens_multiplier.csv`. |
 
 ## 1. The v1 pipeline, in order
 

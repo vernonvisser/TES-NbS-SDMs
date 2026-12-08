@@ -77,14 +77,15 @@ Decided (fixes):
 | Climate simulations | HadGEM2-ES dropped: 36 / 36 / 35 / 22 / 14 at +1 / 1.5 / 2 / 3 / 4 °C (Q7) |
 | +2 °C projections | every simulation that reaches +2 °C (35), not 26 |
 | Clamping | clamp = TRUE for every projection (Q4) |
-| MESS | computed per stack × warming level, MESS < 0 masked to NA in that projection (Q4); Accessibility never included (register A2) |
+| MESS | computed per stack × warming level within the projection domain; MESS < 0 is a separate "novel" state, never counted as loss (Q4); Accessibility never included (register A2) |
+| Projection domain | the species' accessible area: land cells within the 500 km calibration buffer, at every warming level; NA outside (Q4, revised 2026-12-08) |
 | Pairing across levels | by simulation number, carried in layer names, never by position (register A1) |
 | Land mask | every projection masked by `rastNA` (register A14) |
 | Buffer | geodesic 500 km (`sf_use_s2(TRUE)`, distance in metres), not 4.48° planar (C2) |
 | Fold check | 50 km spatial blocks, trying 5, then 4, then 3 folds; every fold must hold ≥ 5 presences, for every species, not only those with > 25 presences (B3, Q14). The fold count used is recorded per species; a species that fails all three is reported, never cross-validated on random folds |
 | Per-species state | each species runs in its own target, so nothing carries over between species (B7) |
 | Quality checks | per species: layer counts per level, share of cells with MESS ≥ 0 at baseline (fail if 0), non-empty binary maps; failures listed in one table |
-| Multiplier grid | `c(0.5, 1, 1.5, 2, 3, 4, 6, 8)` (Q13). The timing run used `c(0.25, 0.5, 1, 2, 3, 4)` and AUC selection picked 0.25 for every species. Revisit after the pilot: extend upward if many species pick 8, drop low values if almost none pick 0.5 |
+| Multiplier grid | `c(0.5, 1, 1.5, 2, 3, 4, 6, 8)` (Q13). The timing run used `c(0.25, 0.5, 1, 2, 3, 4)` and AUC selection picked 0.25 for every species. Kept after the pilot: 57 % pick 8 because the CV surface is flat, and the AICc comparison shows the choice does not change pooled results (Q13) |
 | Threshold | max sensitivity + specificity, from CV at the selected multiplier, applied to final models fitted with that same multiplier |
 | Variable importance | baseline stack only, 10 permutations |
 
@@ -120,7 +121,7 @@ species_list ── species in ≥ 1 mainland pool (Q12), with ≥ 25 presences
         ├─ fit_<sp>         36 final models, one per baseline stack        (.rds)
         ├─ project_<sp>     continuous maps                                (.tif)
         ├─ mess_<sp>        MESS per stack × warming level                 (.tif)
-        └─ binary_<sp>      threshold + MESS mask                          (.tif)
+        └─ binary_<sp>      threshold; state 0/1/2 (unsuitable/suitable/novel) (.tif)
         │
 quality_table           AUC, Boyce, n presences, n background, chosen multiplier
 presence_matrices       species × pixel, per warming level (null model input)
@@ -194,6 +195,14 @@ The pipeline checks these counts and fails loudly if a species falls short.
      model and projections. On the Q13 grid that is 12 × 8 × 5 + 24 × 5 = 600
      CV fits per species instead of 1,440 (about 2.4× less tuning). The
      methods text is one sentence plus the agreement statistic.
+   - **Result (pilot, 2026-12-08): not adopted.** The subset picked the same
+     multiplier as all 36 stacks for 128 of 150 species (85 %), short of the
+     95 % bar, so the full run tunes on all 36. The disagreements make almost
+     no difference: re-projecting the 22 species at the subset's multiplier
+     changes the pilot's mean lost and novel shares by ≤ 0.3 percentage points
+     at +2/+3/+4 °C (median per-species difference about 1 point). The
+     shortfall reflects a flat CV surface (Q13), not a poor subset, but the
+     rule was fixed before the pilot and is kept.
 3. **Full run.** All species.
 4. **Post-processing and figures** from the new outputs only.
 
@@ -242,7 +251,7 @@ survives. Report the cut-off and the numbers dropped in the methods.
   justified. Summaries across simulations should not treat the 43 as
   independent; consider weighting each GCM–RCM pair equally.
 
-### Q4. Clamping for future projections — decided: clamp everywhere, MESS per projection
+### Q4. Clamping for future projections — decided: clamp everywhere, MESS per projection, accessible-area domain (revised 2026-12-08)
 
 v1 clamps the baseline projection but not the future ones. Two problems:
 
@@ -263,6 +272,35 @@ fixed at 0). MESS < 0 is masked to NA in that projection only. Each species'
 `model_summary.csv` reports the share of its baseline range that is novel at
 each level, as a diagnostic. An unclamped comparison, if a reviewer asks for
 one, means re-running only the projection target.
+
+**Revised 2026-12-08 after the pilot: accessible-area domain, three states.**
+The pilot projected every species over the whole mainland study region. Far
+from the 500 km calibration buffer the model meets climates it never saw, so
+MESS masked a median 13 % of the predicted baseline range at +1 °C (> 50 % for
+18 % of species). At +4 °C a median 48 % of the baseline range was masked, and
+because masked cells counted as absent, the median "range retained" of 49 %
+was mostly novelty, not loss. Unsuitable climate and climate outside the
+model's experience are different claims, and only the first is loss.
+
+Decided:
+1. **Domain.** Each species is projected only within its accessible area
+   (Barve et al. 2011): land cells within `buffer_m` (500 km) of the nearest
+   presence, the same buffer used for calibration, at every warming level. No
+   extra dispersal allowance: 500 km already exceeds plausible dispersal by
+   2100 for almost all species. Cells outside the domain are NA.
+2. **Three states** within the domain, per projection: analog-unsuitable (0),
+   analog-suitable (1), novel (2, MESS < 0). Written as `state_<level>.tif`;
+   `bin_<level>.tif` keeps 1/0 with novel cells NA.
+3. **Range change** is measured against each simulation's baseline
+   analog-suitable range (paired by simulation number) and split into
+   retained, lost (still analog, now unsuitable) and novel (outcome unknown),
+   plus gains. Novel cells are never counted as loss.
+4. **Novelty is reported as a result** (share of each species' baseline range,
+   and of each NbS pool, facing novel climate at each level), not hidden in
+   range loss.
+5. Post-processing (turnover, option space, null models) treats novel and
+   out-of-domain cells as unknown/absent consistently; to be specified when
+   those targets are written.
 
 ### Q5. Occurrence data — decided (revised): fresh download
 
@@ -586,6 +624,29 @@ Anderson 2014, *J. Biogeogr.*; Shcheglovitova & Anderson 2013, *Ecol. Model.*;
 Velasco & González-Salazar 2019, *Ecol. Inform.*; Warren & Seifert 2011, *Ecol.
 Appl.*; Warren et al. 2014, *Divers. Distrib.*; Yates et al. 2018, *Trends
 Ecol. Evol.*
+
+**Pilot result (2026-12-08): rule kept, grid capped at 8, no averaging.**
+
+- **Selected multipliers** (150 species): 0.5: 3, 1: 5, 1.5: 2, 2: 8, 3: 12,
+  4: 20, 6: 15, 8: 85. 57 % pick the top of the grid.
+- **Why.** The CV surface is flat. Across the whole grid, mean test AUC varies
+  by a median 0.024, about one SE (median 0.019); for 41 % of species the
+  range is smaller than its SE. On a flat surface "the highest multiplier
+  within one SE" goes to the top of whatever grid is used, so extending the
+  grid upward would move the pile-up rather than resolve it. The grid is
+  therefore not extended.
+- **AICc** agrees with the main rule for 9 % of species and centres on 2-3.
+  Re-projecting the 136 species where it differs (`pipeline/sens_multiplier.R`,
+  accessible-area domain, Q4) changes the pilot's mean lost share by about one
+  percentage point (+4 °C: 0.228 vs 0.240) and the novel share by less
+  (0.333 vs 0.335). Per species the median difference is 2-3 points; about
+  one species in eight changes its +3/+4 °C lost share by > 0.10, and
+  baseline range size varies by -24 % to +26 % (10th-90th percentile).
+- **Decision.** Pooled and pixel-level results, which are what the paper
+  claims, do not depend on the multiplier choice, so the main rule stands and
+  no averaging across multipliers is used. Single-species maps carry the
+  caveat. The AICc comparison goes in the supplement. `aicc_check` is
+  switched off for the full run.
 
 ### Q14. Species that can't be split into spatial folds — decided: fall back to 3 folds, ≥ 5 presences per fold
 

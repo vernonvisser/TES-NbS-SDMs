@@ -231,10 +231,23 @@ write_layers <- function(mat, layer_names, file, tpl, datatype = "FLT4S") {
 
 sim_names <- function(sims) sprintf("sim_%02d", sims)
 
+#' Projection domain: the species' accessible area (design Q4, revised
+#' 2026-12-08). Land cells within cfg$buffer_m of the nearest presence -- the
+#' same buffer used for calibration, applied at every warming level. Repeats
+#' the buffer step of sdm_prep() rather than storing it there, so that adding
+#' the domain did not invalidate the tuning targets.
+domain_cells <- function(tpl, pres, cfg) {
+  pts  <- terra::vect(terra::xyFromCell(tpl$r, pres), crs = terra::crs(tpl$r))
+  dist <- terra::values(terra::distance(tpl$r, pts))[, 1]
+  tpl$valid[dist[tpl$valid] <= cfg$buffer_m]
+}
+
 sdm_fit_project <- function(prep, tune, cfg, stacks) {
   if (tune$status != "ok") return(skip(tune))
   pa  <- prep$pa
   tpl <- load_template(cfg)
+  dom <- domain_cells(tpl, pa$cell[pa$pres_abs == 1], cfg)
+  row <- match(dom, tpl$valid)                     # rows of the valid-cell matrix
   dir <- file.path(cfg$out_dir, prep$species)
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   mess_vars <- setdiff(prep$vars, cfg$zero_vars)   # MESS excludes Accessibility (A2)
@@ -256,74 +269,89 @@ sdm_fit_project <- function(prep, tune, cfg, stacks) {
     for (j in seq_len(nrow(st))) {
       s <- as.character(st$sim[j])
       if (is.null(models[[s]])) next
-      env <- as.data.frame(terra::values(terra::rast(st$file[j]))[tpl$valid, prep$vars, drop = FALSE])
+      env <- as.data.frame(terra::values(terra::rast(st$file[j]))[dom, prep$vars, drop = FALSE])
       env[cfg$zero_vars] <- 0                         # bias covariate at 0
       ok  <- stats::complete.cases(env)
-      cont[ok, j] <- predict(models[[s]], env[ok, , drop = FALSE],
-                             type = "cloglog", clamp = TRUE)[, 1]  # Q4
-      mess[ok, j] <- mess_matrix(env[ok, mess_vars, drop = FALSE], refs[[s]])
+      cont[row[ok], j] <- predict(models[[s]], env[ok, , drop = FALSE],
+                                  type = "cloglog", clamp = TRUE)[, 1]  # Q4
+      mess[row[ok], j] <- mess_matrix(env[ok, mess_vars, drop = FALSE], refs[[s]])
     }
     nm <- sim_names(st$sim)
     files[[paste0("cont_", l)]] <- write_layers(cont, nm, file.path(dir, paste0("cont_", l, ".tif")), tpl)
     files[[paste0("mess_", l)]] <- write_layers(mess, nm, file.path(dir, paste0("mess_", l, ".tif")), tpl)
-    novel[l] <- mean(mess < 0, na.rm = TRUE)
+    novel[l] <- mean(mess[row, ] < 0, na.rm = TRUE)   # share of the domain
   }
   list(species = prep$species, status = "ok", files = files,
-       failed_fits = failed_fits, novel_share = novel)
+       failed_fits = failed_fits, novel_share = novel, n_domain = length(dom))
 }
 
 ## ---------------------------------------------------------------------------
-## 4. Binary maps: threshold per simulation, MESS < 0 masked (design Q4)
+## 4. Binary maps and three states (design Q4, revised 2026-12-08)
 ## ---------------------------------------------------------------------------
+# state_<level>.tif: 0 = analog, unsuitable; 1 = analog, suitable;
+#                    2 = novel (MESS < 0); NA = outside the accessible area.
+# bin_<level>.tif:   1/0 for analog cells; NA for novel cells and outside.
+# Range change is measured against the baseline analog-suitable range, per
+# simulation (paired by simulation number, A1), and split into retained, lost
+# (still analog, now unsuitable) and novel (outcome unknown). Novel cells are
+# never counted as loss.
 sdm_binary <- function(proj, tune, cfg, stacks) {
   if (proj$status != "ok") return(skip(proj))
   tpl <- load_template(cfg)
   dir <- file.path(cfg$out_dir, proj$species)
-  files <- list(); n_present <- c(); novel_range <- c(); base_bin <- NULL
+  files <- list(); base_state <- NULL
+  m <- list(present = c(), retained = c(), lost = c(), novel = c(), gained = c())
   for (l in cfg$levels) {
     cont <- terra::values(terra::rast(proj$files[[paste0("cont_", l)]]))[tpl$valid, , drop = FALSE]
     mess <- terra::values(terra::rast(proj$files[[paste0("mess_", l)]]))[tpl$valid, , drop = FALSE]
-    sims <- as.integer(sub("sim_", "", colnames(cont)))       # paired by number (A1)
+    sims <- as.integer(sub("sim_", "", colnames(cont)))
     thr  <- tune$thresholds[as.character(sims)]
-    bin  <- sweep(cont, 2, thr, ">=") * 1
-    if (l == cfg$baseline) base_bin <- bin                    # before masking
-    # share of each simulation's baseline range that is novel at this level
-    bb <- base_bin[, colnames(cont), drop = FALSE] == 1
-    novel_range[l] <- mean(colSums(bb & !is.na(mess) & mess < 0, na.rm = TRUE) /
-                             pmax(colSums(bb, na.rm = TRUE), 1))
-    bin[is.na(mess) | mess < 0] <- NA
+    state <- sweep(cont, 2, thr, ">=") * 1
+    state[!is.na(state) & !is.na(mess) & mess < 0] <- 2
+    if (l == cfg$baseline) base_state <- state
+    bs <- base_state[, colnames(cont), drop = FALSE]
+    rng <- pmax(colSums(bs == 1, na.rm = TRUE), 1)
+    share <- function(cond) mean(colSums(cond, na.rm = TRUE) / rng)
+    m$present[l]  <- mean(colSums(state == 1, na.rm = TRUE))
+    m$retained[l] <- share(bs == 1 & state == 1)
+    m$lost[l]     <- share(bs == 1 & state == 0)
+    m$novel[l]    <- share(bs == 1 & state == 2)
+    m$gained[l]   <- share(bs == 0 & state == 1)
+    bin <- state; bin[bin == 2] <- NA
     files[[l]] <- write_layers(bin, colnames(cont),
                                file.path(dir, paste0("bin_", l, ".tif")), tpl,
                                datatype = "INT1U")
-    n_present[l] <- mean(colSums(bin == 1, na.rm = TRUE))
+    files[[paste0("state_", l)]] <- write_layers(state, colnames(cont),
+                               file.path(dir, paste0("state_", l, ".tif")), tpl,
+                               datatype = "INT1U")
   }
-  list(species = proj$species, status = "ok", files = files,
-       mean_cells_present = n_present, novel_range = novel_range)
+  c(list(species = proj$species, status = "ok", files = files), m)
 }
 
 ## ---------------------------------------------------------------------------
 ## 5. Per-species summary and checks
 ## ---------------------------------------------------------------------------
 sdm_summary <- function(prep, tune, proj, bin, cfg) {
+  nn <- function(x) if (is.null(x)) NA else x
   d <- data.frame(species = prep$species, status = bin$status,
-                  n_pres = if (is.null(prep$n_pres)) NA else prep$n_pres,
-                  n_back = if (is.null(prep$n_back)) NA else prep$n_back,
-                  n_folds = if (is.null(prep$n_folds)) NA else prep$n_folds,
-                  n_vars = length(prep$vars),
-                  regmult = if (is.null(tune$regmult)) NA else tune$regmult,
-                  cv_auc = if (is.null(tune$auc)) NA else tune$auc,
-                  cv_boyce = if (is.null(tune$boyce)) NA else tune$boyce,
-                  cv_or10 = if (is.null(tune$or10)) NA else tune$or10,
-                  regmult_aicc = if (is.null(tune$regmult_aicc)) NA else tune$regmult_aicc,
-                  regmult_subset = if (is.null(tune$regmult_subset)) NA else tune$regmult_subset,
+                  n_pres = nn(prep$n_pres), n_back = nn(prep$n_back),
+                  n_folds = nn(prep$n_folds), n_vars = length(prep$vars),
+                  n_domain = nn(proj$n_domain),
+                  regmult = nn(tune$regmult), cv_auc = nn(tune$auc),
+                  cv_boyce = nn(tune$boyce), cv_or10 = nn(tune$or10),
+                  regmult_aicc = nn(tune$regmult_aicc),
+                  regmult_subset = nn(tune$regmult_subset),
                   failed_fits = length(proj$failed_fits))
   if (bin$status == "ok") {
     for (l in cfg$levels) {
-      d[[paste0("novel_land_", l)]]  <- proj$novel_share[[l]]   # all land cells
-      d[[paste0("novel_range_", l)]] <- bin$novel_range[[l]]    # baseline range
-      d[[paste0("present_", l)]]     <- bin$mean_cells_present[[l]]
+      d[[paste0("novel_domain_", l)]] <- proj$novel_share[[l]]  # share of accessible area
+      d[[paste0("present_", l)]]  <- bin$present[[l]]           # analog-suitable cells
+      d[[paste0("retained_", l)]] <- bin$retained[[l]]          # shares of baseline range
+      d[[paste0("lost_", l)]]     <- bin$lost[[l]]
+      d[[paste0("novel_", l)]]    <- bin$novel[[l]]
+      d[[paste0("gained_", l)]]   <- bin$gained[[l]]
     }
-    d$check <- if (bin$mean_cells_present[[cfg$baseline]] == 0) "empty_baseline"
+    d$check <- if (bin$present[[cfg$baseline]] == 0) "empty_baseline"
                else if (proj$novel_share[[cfg$baseline]] >= 1) "all_novel_baseline"
                else if (d$failed_fits > 0) "some_fits_failed" else "pass"
   }
