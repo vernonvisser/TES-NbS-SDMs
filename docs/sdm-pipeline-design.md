@@ -308,18 +308,41 @@ Originally "keep the current cleaned set"; revised after the bug review found
 errors in the cleaning and the species list (register A9–A13). The pipeline
 downloads afresh and runs the corrected cleaning:
 
-- **GBIF**: one `occ_download()` for all species, **global** (no country filter;
-  needed for Q11), names matched to GBIF taxon keys **within kingdom Plantae**
-  and only exact or accepted-synonym matches (A13). The download DOI is stored
-  for the citation. Needs a GBIF account: set `GBIF_USER`, `GBIF_PWD`,
-  `GBIF_EMAIL` in `~/.Renviron` yourself; the pipeline never stores them.
-- **BIEN**: as v1 (by country) but with `cultivated = TRUE` so cultivated
-  records come back with BIEN's `is_cultivated_observation` flag (Q8).
+- **GBIF: two downloads** (revised 2026-12-08). (1) Every candidate species,
+  **within the study extent** (the `rastNA` bounding box). (2) **Global**, for
+  planting candidates only (names in PROTA or the BGCI timber-tree list), which
+  Q11 needs. v1's single global download was 112 million records (12.6 GB
+  zipped); global records of the other species are never used. Both use
+  `SIMPLE_PARQUET`, `occurrenceStatus = PRESENT`, the v1 basis-of-record list
+  (no `LIVING_SPECIMEN`), no geospatial issues, and year ≥ 1950 or undated.
+  Names are matched to GBIF backbone keys **within kingdom Plantae**, exact
+  matches only, accepted or synonym; the model unit is the accepted species
+  key, so synonyms merge (A11, A13). Fuzzy, higher-rank and doubtful matches
+  go to `name_matching.csv` for review. Download DOIs are stored for the
+  citation. Credentials: `GBIF_USER`, `GBIF_PWD`, `GBIF_EMAIL` in `.Renviron`,
+  set by you; the pipeline never stores them. Submission also needs
+  `SDM_GBIF_SUBMIT=yes`, so a plain `tar_make()` cannot start a download.
+- **BIEN**: as v1 (by country, Madagascar included for fitting, Q12) but with `cultivated = TRUE`
+  and `natives.only = FALSE`, so cultivated and introduced records come back, flagged by `is_cultivated_observation` (Q8). Records BIEN took from GBIF are dropped.
 - **Name reconciliation** before merging GBIF and BIEN, so one species is one
   model (A11); **deduplication** keeps one record per coordinate, preferring
   GBIF (A12).
 - The download targets run once and are then frozen (`cue = "never"`), so a
   rebuild never re-downloads by accident. The species set will change somewhat.
+- **Cleaning** (`pipeline/R/occurrences.R`), per species, in this order, with
+  counts after each step in `occurrence_summary.csv`: valid non-zero
+  coordinates; year ≥ 1950 (C7; undated dropped unless `keep_undated`, and
+  counted); uncertainty < 28 km and no quarter-degree-rounded coordinates
+  (v1); in the study extent, sea points next to land moved to the nearest land
+  cell and other sea points dropped (C6); one record per coordinate and
+  cultivated status, preferring GBIF (A12); CoordinateCleaner capitals,
+  centroids, equal, gbif, institutions, urban (v1). GBIF records are flagged
+  cultivated from `establishmentMeans = MANAGED` or
+  `degreeOfEstablishment` cultivated/captive/released.
+- **Written**: `occurrences/<species>.csv` for species with ≥ 25 cells in the
+  extent, and for every planting candidate (global records, `in_extent`
+  column). The target-group raster (Q10) is rebuilt from all cleaned
+  in-extent records of every candidate species.
 
 ### Q6. Packages — decided: `renv`
 

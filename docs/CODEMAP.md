@@ -33,6 +33,7 @@ for provenance and the v1-vs-v2 comparison.
 | `pipeline/R/inputs.R` | **LIVE** | Climate-stack table (HadGEM2-ES dropped, counts checked), grid template, species eligibility, timing-set and pilot selection, 12-stack tuning subset. |
 | `pipeline/R/sdm.R` | **LIVE** | Per-species steps. |
 | `pipeline/R/mess.R` | **LIVE** | Vectorised MESS (same definition as dismo / v1 `MESS.R`). |
+| `pipeline/R/occurrences.R` | **LIVE** | Occurrence stage (design Q5, Q8): GBIF name matching within Plantae, two GBIF downloads (study extent; global for planting candidates) and BIEN, cleaning with v1 bugs A11–A13, C6, C7 fixed, cultivated flag, target-group raster. Settings in `occ_config()`. Replaces v1 `GBIF_occ_download.R`, `BIEN_occurrences.R`, `Occurrence_data_cleaning.R`. |
 | `pipeline/R/eval_dismo.R` | **UTILITY** | Copy of v1 `Code/functions_dismo.R` (AUC, thresholds, Boyce), so the pipeline is self-contained. |
 | `pipeline/sens_multiplier.R` | **LIVE** | Pilot sensitivity (design Q13, §7): re-projects pilot species at the AICc and 12-stack-subset multipliers where they differ from the main rule, reading the targets store without rebuilding; writes `C:/sdm_v2/sens_multiplier.csv`. |
 

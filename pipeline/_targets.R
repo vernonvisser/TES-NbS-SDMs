@@ -7,7 +7,8 @@
 #
 # Current stage: build step 2 (pilot, cfg$species_set). The species list is the
 # ~150-species pilot and occurrences are the v1 cleaned files (STAND-IN; see
-# R/config.R). The occurrence download, WCVP status, corrected flags,
+# R/config.R). The occurrence stage (R/occurrences.R) is built but not yet
+# connected to the SDM targets. WCVP status, corrected flags,
 # post-processing and null models are added as later stages.
 #******************************************************************************
 
@@ -27,7 +28,54 @@ tar_option_set(
 
 tar_source("R")
 
+## ---- Occurrence stage (design Q5, Q8; R/occurrences.R) ----------------------
+# Settings in occ_config(), separate from pipeline_config(). Downloads are
+# frozen after the first successful run (cue "never"), and GBIF submission
+# also needs SDM_GBIF_SUBMIT=yes. Not yet connected to the SDM targets below:
+# those still read the v1 occurrences until cfg$occ_dir is switched.
+occ_pkgs <- c("rgbif", "BIEN", "arrow", "dplyr", "CoordinateCleaner", "terra", "sf")
+never    <- tar_cue(mode = "never")
+occurrence_targets <- list(
+  tar_target(occ_cfg, occ_config()),
+  tar_target(occ_candidates_tbl, occ_candidates(occ_cfg)),
+  tar_target(cand_names, match_names(occ_candidates_tbl$name),
+             packages = occ_pkgs, deployment = "main"),
+  tar_target(occ_species, occ_species_table(cand_names, occ_candidates_tbl)),
+  tar_target(gbif_sub_extent, gbif_submit(occ_species$speciesKey[!occ_species$planting],
+                                          "extent", occ_cfg),
+             packages = occ_pkgs, deployment = "main", cue = never),
+  tar_target(gbif_sub_global, gbif_submit(occ_species$speciesKey[occ_species$planting],
+                                          "global", occ_cfg),
+             packages = occ_pkgs, deployment = "main", cue = never),
+  tar_target(gbif_extent, gbif_fetch(gbif_sub_extent, occ_cfg), format = "file",
+             packages = occ_pkgs, deployment = "main", cue = never),
+  tar_target(gbif_global, gbif_fetch(gbif_sub_global, occ_cfg), format = "file",
+             packages = occ_pkgs, deployment = "main", cue = never),
+  tar_target(bien_raw, bien_download(occ_cfg), format = "file",
+             packages = occ_pkgs, deployment = "main", cue = never),
+  tar_target(bien_names, match_names(unique(
+               arrow::read_parquet(bien_raw, col_select = "scrubbed_species_binomial")[[1]])),
+             packages = occ_pkgs, deployment = "main"),
+  tar_target(occ_batch, occ_batches(occ_species, occ_cfg), iteration = "list"),
+  tar_target(occ_clean, clean_batch(occ_batch, gbif_extent, gbif_global, bien_raw,
+                                    bien_names, occ_cfg),
+             pattern = map(occ_batch), iteration = "list", packages = occ_pkgs),
+  tar_target(occ_summary, {
+    f <- file.path(dirname(occ_cfg$out_dir), "occurrence_summary.csv")
+    s <- do.call(rbind, lapply(occ_clean, `[[`, "summary"))
+    utils::write.csv(s, f, row.names = FALSE)
+    nm <- file.path(dirname(occ_cfg$out_dir), "name_matching.csv")
+    utils::write.csv(rbind(cbind(list = "candidates", cand_names),
+                           cbind(list = "bien", bien_names)), nm, row.names = FALSE)
+    c(f, nm)
+  }, format = "file"),
+  tar_target(rast_back_v2, make_rast_back(
+    do.call(rbind, lapply(occ_clean, `[[`, "cell_counts")), occ_cfg),
+    format = "file", packages = occ_pkgs)
+)
+
 list(
+  occurrence_targets,
   tar_target(cfg, pipeline_config()),
   tar_target(scenario_file, rp(cfg, cfg$scenario_file), format = "file"),
   tar_target(stacks, stack_table(cfg, scenario_file)),
