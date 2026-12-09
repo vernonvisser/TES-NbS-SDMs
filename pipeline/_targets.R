@@ -28,6 +28,10 @@ tar_option_set(
 
 tar_source("R")
 
+# Credentials live in .Renviron at the repository root (docs/SECURITY.md); R
+# only reads the one in the working directory, which here is pipeline/.
+if (file.exists("../.Renviron")) readRenviron("../.Renviron")
+
 ## ---- Occurrence stage (design Q5, Q8; R/occurrences.R) ----------------------
 # Settings in occ_config(), separate from pipeline_config(). Downloads are
 # frozen after the first successful run (cue "never"), and GBIF submission

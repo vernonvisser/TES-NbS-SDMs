@@ -115,7 +115,7 @@ match_names <- function(names, chunk = 1000) {
 gbif_submit <- function(keys, scope, oc) {
   if (!identical(Sys.getenv("SDM_GBIF_SUBMIT"), "yes"))
     stop("GBIF download not submitted: set SDM_GBIF_SUBMIT=yes to submit (", scope, ")")
-  cred <- Sys.getenv(c("GBIF_USER", "GBIF_PWD", "GBIF_EMAIL"))
+  cred <- trimws(Sys.getenv(c("GBIF_USER", "GBIF_PWD", "GBIF_EMAIL")))  # CRLF .Renviron
   if (any(cred == "")) stop("GBIF_USER, GBIF_PWD and GBIF_EMAIL must be set in .Renviron")
   keys <- sort(unique(stats::na.omit(keys)))
   preds <- list(
