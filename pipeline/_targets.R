@@ -6,14 +6,19 @@
 # The store lives on local disk (see _targets.yaml), never in Dropbox.
 #
 # Current stage: build step 2 (pilot, cfg$species_set). The species list is the
-# ~150-species pilot and occurrences are the v1 cleaned files (STAND-IN; see
-# R/config.R). The occurrence stage (R/occurrences.R) is built but not yet
-# connected to the SDM targets. WCVP status, corrected flags,
+# ~150-species pilot; occurrences and the target-group raster come from the v2
+# occurrence stage (R/occurrences.R). Pool flags still come from the v1 species
+# list, mapped to v2 accepted names. WCVP status, corrected flags,
 # post-processing and null models are added as later stages.
 #******************************************************************************
 
 library(targets)
 library(tarchetypes)
+
+# Arrow sizes its thread pool from these (default: one thread per core) in
+# every crew worker, which inherits this environment; with 10 workers scanning
+# the GBIF Parquet at once, uncapped pools oversubscribe the laptop.
+Sys.setenv(OMP_NUM_THREADS = "2", OMP_THREAD_LIMIT = "2")
 
 tar_option_set(
   packages   = c("terra", "sf", "maxnet", "blockCV", "covsel"),
@@ -23,7 +28,10 @@ tar_option_set(
   error      = "continue",
   controller = crew::crew_controller_local(
     workers = as.integer(Sys.getenv("SDM_WORKERS", "10")),
-    seconds_idle = 60)
+    seconds_idle = 60,
+    crashes_max = 10,
+    # worker stdout/stderr, so a crashed worker leaves a reason behind
+    options_local = crew::crew_options_local(log_directory = "C:/sdm_v2/crew_logs"))
 )
 
 tar_source("R")
@@ -35,8 +43,8 @@ if (file.exists("../.Renviron")) readRenviron("../.Renviron")
 ## ---- Occurrence stage (design Q5, Q8; R/occurrences.R) ----------------------
 # Settings in occ_config(), separate from pipeline_config(). Downloads are
 # frozen after the first successful run (cue "never"), and GBIF submission
-# also needs SDM_GBIF_SUBMIT=yes. Not yet connected to the SDM targets below:
-# those still read the v1 occurrences until cfg$occ_dir is switched.
+# also needs SDM_GBIF_SUBMIT=yes. The SDM targets below read its outputs
+# (cfg$occ_dir, cfg$rast_back).
 occ_pkgs <- c("rgbif", "BIEN", "arrow", "dplyr", "CoordinateCleaner", "terra", "sf")
 never    <- tar_cue(mode = "never")
 occurrence_targets <- list(
@@ -85,12 +93,18 @@ list(
   tar_target(stacks, stack_table(cfg, scenario_file)),
 
   tar_target(tune_subset, tune_subset_sims(cfg, scenario_file, stacks)),
-  tar_target(species, switch(cfg$species_set,
-                             timing = timing_species(cfg),
-                             pilot  = pilot_species(cfg),
-                             all    = stop("full run not yet enabled (design section 7)"))),
+  tar_target(pilot_file, "pilot_species.csv", format = "file"),
+  tar_target(species, {
+    occ_summary   # species need a v2 occurrence file
+    switch(cfg$species_set,
+           timing = timing_species(cfg, cand_names),
+           pilot  = pilot_species(cfg, cand_names, pilot_file),
+           all    = stop("full run not yet enabled (design section 7)"))
+  }),
 
-  tar_target(prep, sdm_prep(species, cfg, stacks),
+  # occ_summary and rast_back_v2 are referenced so that re-cleaning or a new
+  # target-group raster re-runs the models (the files are read by path).
+  tar_target(prep, { occ_summary; rast_back_v2; sdm_prep(species, cfg, stacks) },
              pattern = map(species), iteration = "list"),
   tar_target(tune, sdm_tune(prep, cfg, stacks, tune_subset),
              pattern = map(prep), iteration = "list"),

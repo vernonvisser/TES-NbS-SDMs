@@ -9,8 +9,11 @@
 #        zero copies of a repeated BIEN record.
 #   A13  names matched within kingdom Plantae, exact matches only (no wasps);
 #        files named by the accepted GBIF species name.
-#   C6   records in sea cells next to land are moved to the nearest land cell,
-#        as v1 intended (its snapping never ran).
+#   C6   records in the extent whose cell is not a valid template cell (sea,
+#        or < 25 % land, design Q15) are moved to the nearest valid
+#        neighbouring cell: always if on land, within snap_max_m if in the
+#        sea, else dropped (v1's snapping never ran).
+#        CoordinateCleaner runs before this, on the original coordinates.
 #   C7   year >= 1950 (v1's `> 1950` dropped 1950); undated records are a
 #        setting (`keep_undated`), counted either way.
 #
@@ -35,8 +38,24 @@ occ_config <- function() {
     candidates_file = "Output/Species_list/Combined_list.csv",
     prota_file      = "Output/Species_list/PROTA_spp.csv",
     bgci_file       = "Output/Species_list/BCGI_timber_trees_GBIF_corrected.csv",
-    rastNA          = "Output/rastNA.tif",
-    urban_file      = "Data/Spatial/ne_50m_urban_areas.shp",
+    rastNA          = "C:/sdm_v2/predictors/template.tif",  # v2 (build_predictors.R)
+    land_file       = "C:/sdm_v2/predictors/raw_accessibility/accessibility_to_cities_2015_v1.0_clip.tif",
+                                                # 1 km land (data = land), Q15
+    snap_max_m      = 10000,                    # sea records: max distance to a
+                                                # valid cell (C6); land records
+                                                # always move to the nearest one
+    seas_file       = "C:/sdm_v2/predictors/ne_50m_land/ne_50m_land.shp",
+                                                # CoordinateCleaner sea test,
+                                                # global records only
+    cc_tests        = c("capitals", "centroids", "equal", "gbif", "institutions"),
+                                                # no urban test (review 2026-12-15)
+    # locality keywords: a review flag (cult_keyword), NOT part of `cultivated`;
+    # in a 500-species sample most hits were wild records described relative
+    # to a garden or plantation (review 2026-12-15). Regex fragments matched
+    # at word starts ("gardens?\\b" so Gardenia does not match).
+    cultivated_kw   = c("gardens?\\b", "cultivat", "planted", "plantation", "nursery",
+                        "arboret", "botanic", "campus", "orchard", "street tree"),
+    cultivated_kw_not = c("uncultivat", "not cultivat", "not planted"),
     extent_wkt      = "POLYGON((10 -36,52 -36,52 -4,10 -4,10 -36))",  # rastNA extent
     basis           = c("PRESERVED_SPECIMEN", "HUMAN_OBSERVATION",
                         "OBSERVATION", "MACHINE_OBSERVATION"),     # no LIVING_SPECIMEN
@@ -53,7 +72,10 @@ occ_config <- function() {
   )
 }
 
-orp <- function(oc, ...) file.path(oc$root, ...)
+orp <- function(oc, ...) {   # absolute paths (C:/sdm_v2/...) pass through
+  p <- file.path(...)
+  ifelse(grepl("^([A-Za-z]:|/)", p), p, file.path(oc$root, p))
+}
 
 ## ---------------------------------------------------------------------------
 ## Candidates and names
@@ -232,7 +254,7 @@ read_gbif <- function(dir, keys) {
   nm <- tolower(names(ds))
   want <- c("gbifid", "specieskey", "decimallatitude", "decimallongitude",
             "coordinateuncertaintyinmeters", "year", "basisofrecord",
-            "establishmentmeans", "degreeofestablishment")
+            "establishmentmeans", "degreeofestablishment", "locality")
   cols <- names(ds)[nm %in% want]
   kcol <- names(ds)[nm == "specieskey"]
   x <- dplyr::collect(dplyr::select(
@@ -248,7 +270,13 @@ read_gbif <- function(dir, keys) {
 clean_batch <- function(batch, gbif_extent, gbif_global, bien_file, bien_names, oc) {
   dir.create(oc$out_dir, recursive = TRUE, showWarnings = FALSE)
   tpl   <- terra::rast(orp(oc, oc$rastNA))
-  urban <- sf::st_read(orp(oc, oc$urban_file), quiet = TRUE)
+  land  <- terra::rast(orp(oc, oc$land_file))
+  if (!file.exists(oc$seas_file)) {  # Natural Earth 50 m land, fetched once
+    dir.create(dirname(oc$seas_file), recursive = TRUE, showWarnings = FALSE)
+    rnaturalearth::ne_download(scale = 50, type = "land", category = "physical",
+                               destdir = dirname(oc$seas_file), load = FALSE)
+  }
+  seas <- terra::vect(oc$seas_file)
   gx <- read_gbif(gbif_extent, batch$speciesKey[!batch$planting])
   gg <- read_gbif(gbif_global, batch$speciesKey[batch$planting])
   parts <- Filter(function(d) !is.null(d) && nrow(d), list(gx, gg))
@@ -267,7 +295,7 @@ clean_batch <- function(batch, gbif_extent, gbif_global, bien_file, bien_names, 
     k <- batch$speciesKey[i]
     r <- assemble_records(g[g$specieskey == k, , drop = FALSE],
                           if (!is.null(bien)) bien[bien$specieskey == k, , drop = FALSE], oc)
-    cl <- clean_records(r, tpl, urban, oc)
+    cl <- clean_records(r, tpl, land, seas, oc)
     ext <- cl$records[cl$records$in_extent, ]
     cells <- terra::cellFromXY(tpl, cbind(ext$lon, ext$lat))
     tab <- table(cells)
@@ -281,7 +309,9 @@ clean_batch <- function(batch, gbif_extent, gbif_global, bien_file, bien_names, 
     }
     data.frame(species = batch$species[i], speciesKey = k, planting = batch$planting[i],
                t(cl$counts), n_cells_extent = n_cells, n_cells_wild = n_cells_wild,
-               n_cultivated = sum(cl$records$cultivated), file = file)
+               n_cultivated = sum(cl$records$cultivated),
+               n_cult_keyword = sum(cl$records$cult_keyword),
+               cc_status = cl$cc_status, file = file)
   })
   cc <- tapply(cell_counts, names(cell_counts), sum)
   list(summary = do.call(rbind, rows),
@@ -294,11 +324,13 @@ assemble_records <- function(g, b, oc) {
   if (!is.null(g) && nrow(g)) {
     em <- toupper(if ("establishmentmeans" %in% names(g)) g$establishmentmeans else NA)
     de <- toupper(if ("degreeofestablishment" %in% names(g)) g$degreeofestablishment else NA)
+    kw <- cultivated_keyword(if ("locality" %in% names(g)) g$locality else NA, oc)
     out$g <- data.frame(
       id = as.character(g$gbifid), source = "GBIF",
       lon = as.numeric(g$decimallongitude), lat = as.numeric(g$decimallatitude),
       year = as.integer(g$year),
       uncert = as.numeric(g$coordinateuncertaintyinmeters),
+      cult_keyword = kw,
       cultivated = em %in% oc$cultivated_means | de %in% oc$cultivated_degree)
   }
   if (!is.null(b) && nrow(b)) {
@@ -307,16 +339,33 @@ assemble_records <- function(g, b, oc) {
       id = paste0("BIEN", seq_len(nrow(b))), source = "BIEN",
       lon = as.numeric(b$longitude), lat = as.numeric(b$latitude),
       year = yr, uncert = NA_real_,
+      cult_keyword = FALSE,   # BIEN's own flag already uses locality keywords
       cultivated = b$is_cultivated_observation %in% c(1, TRUE, "1"))
   }
   if (!length(out)) return(data.frame(id = character(), source = character(),
     lon = numeric(), lat = numeric(), year = integer(), uncert = numeric(),
-    cultivated = logical()))
+    cult_keyword = logical(), cultivated = logical()))
   do.call(rbind, out)
 }
 
+#' Cultivation keywords in the locality text (design Q8, review 2026-12-15):
+#' TRUE if any of oc$cultivated_kw starts a word and none of
+#' oc$cultivated_kw_not occurs. A review flag only, not used for exclusion.
+cultivated_keyword <- function(loc, oc) {
+  loc <- tolower(as.character(loc)); loc[is.na(loc)] <- ""
+  hit <- grepl(paste0("\\b(", paste(oc$cultivated_kw, collapse = "|"), ")"), loc)
+  neg <- grepl(paste(oc$cultivated_kw_not, collapse = "|"), loc)
+  hit & !neg
+}
+
 #' Cleaning steps in order, counting records left after each.
-clean_records <- function(r, tpl, urban, oc) {
+#' Order (review 2026-12-15): coordinates, year, precision, de-duplication,
+#' CoordinateCleaner on the original coordinates, then snapping to the
+#' template. `land` is the 1 km land raster (data = land): it decides whether
+#' a record in an invalid cell is on land (always snapped) or in the sea
+#' (snapped only within snap_max_m). `seas` is the Natural Earth land polygon
+#' for CoordinateCleaner's sea test on records outside the extent.
+clean_records <- function(r, tpl, land, seas, oc) {
   n <- c(raw = nrow(r))
   r <- r[is.finite(r$lon) & is.finite(r$lat) & !(r$lon == 0 & r$lat == 0) &
            abs(r$lat) <= 90 & abs(r$lon) <= 180, ]
@@ -331,47 +380,87 @@ clean_records <- function(r, tpl, urban, oc) {
   q <- c(0, 0.25, 0.5, 0.75)
   r <- r[!((r$lon - floor(r$lon)) %in% q | (r$lat - floor(r$lat)) %in% q), ]
   n["precision"] <- nrow(r)
-  # study extent: snap sea points next to land (C6), drop the rest of the sea
-  r$in_extent <- !is.na(terra::cellFromXY(tpl, cbind(r$lon, r$lat)))
-  if (any(r$in_extent)) {
-    i  <- which(r$in_extent)
-    cl <- terra::cellFromXY(tpl, cbind(r$lon[i], r$lat[i]))
-    v  <- terra::values(tpl)[, 1]
-    sea <- is.na(v[cl])
-    if (any(sea)) {
-      adj <- terra::adjacent(tpl, cl[sea], directions = "queen")
-      new <- apply(adj, 1, function(a) { a <- a[!is.na(a) & !is.na(v[a])]
-        if (length(a)) a[1] else NA_real_ })   # first land neighbour
-      new <- as.numeric(new)                    # all-NA would be logical
-      xy  <- terra::xyFromCell(tpl, new)
-      j   <- i[sea]
-      r$lon[j] <- ifelse(is.na(new), r$lon[j], xy[, 1])
-      r$lat[j] <- ifelse(is.na(new), r$lat[j], xy[, 2])
-      drop <- j[is.na(new)]
-      if (length(drop)) r <- r[-drop, ]
-    }
-  }
-  n["land"] <- nrow(r)
   # de-duplicate (A12): one record per coordinate and cultivated status,
   # preferring GBIF
   r <- r[order(r$source != "GBIF"), ]
   r <- r[!duplicated(r[, c("lon", "lat", "cultivated")]), ]
   n["dedup"] <- nrow(r)
-  # CoordinateCleaner (v1 tests)
+  r$in_extent <- !is.na(terra::cellFromXY(tpl, cbind(r$lon, r$lat)))   # bbox
+  # CoordinateCleaner on the original coordinates. Each test runs on its own,
+  # so one that errors does not disable the others; failures are reported in
+  # cc_status (and the log), never silent. Records outside the extent also
+  # get the sea test (global planting records, Q11); inside the extent sea is
+  # handled by snapping below.
+  failed <- character(0)
+  run_cc <- function(d, test) {
+    if (!nrow(d)) return(logical(0))
+    d$species <- "sp"
+    tryCatch(CoordinateCleaner::clean_coordinates(
+      d, lon = "lon", lat = "lat", species = "species", tests = test,
+      seas_ref = seas, value = "flagged", verbose = FALSE),
+      error = function(e) {
+        failed <<- c(failed, test)
+        # a warning, so targets records it in tar_meta() (crew workers'
+        # messages are not kept); cc_status in the summary records it too
+        warning("CoordinateCleaner test '", test, "' failed: ", conditionMessage(e),
+                call. = FALSE)
+        rep(TRUE, nrow(d))
+      })
+  }
   if (nrow(r)) {
-    r$species <- "sp"
-    f <- tryCatch(CoordinateCleaner::clean_coordinates(
-           r, lon = "lon", lat = "lat", species = "species",
-           tests = c("capitals", "centroids", "equal", "gbif", "institutions", "urban"),
-           urban_ref = urban, value = "flagged", verbose = FALSE),
-         error = function(e) tryCatch(CoordinateCleaner::clean_coordinates(
-           r, lon = "lon", lat = "lat", species = "species",
-           tests = c("capitals", "centroids", "equal", "gbif", "institutions"),
-           value = "flagged", verbose = FALSE), error = function(e) rep(TRUE, nrow(r))))
-    r <- r[f, ]; r$species <- NULL
+    keep <- rep(TRUE, nrow(r))
+    for (test in oc$cc_tests) keep <- keep & run_cc(r, test)
+    o <- which(!r$in_extent)
+    if (length(o)) keep[o] <- keep[o] & run_cc(r[o, ], "seas")
+    r <- r[keep, ]
   }
   n["coordcleaner"] <- nrow(r)
-  list(records = r, counts = n)
+  cc_status <- if (length(failed)) paste("failed:", paste(unique(failed), collapse = ","))
+               else "ok"
+  # snapping (C6, Q15): a record in the extent whose cell is not a valid
+  # template cell (sea, lake, or < 25 % land) moves to the centre of the
+  # nearest valid cell among its 8 neighbours. A record on land (1 km land
+  # pixel) always moves if there is one; a record in the sea moves only if
+  # within snap_max_m of that cell's edge, else it is dropped as a coordinate
+  # error. Only the 8 neighbours are searched, so nothing crosses open sea.
+  n["snap_land"] <- 0; n["snap_sea"] <- 0; n["snap_dropped"] <- 0
+  r$snapped <- rep(FALSE, nrow(r))   # TRUE: coordinates moved to a cell centre
+  i  <- which(r$in_extent)
+  if (length(i)) {
+    cl <- terra::cellFromXY(tpl, cbind(r$lon[i], r$lat[i]))
+    v  <- terra::values(tpl)[, 1]
+    bad <- is.na(v[cl])
+    if (any(bad)) {
+      j  <- i[bad]
+      x  <- r$lon[j]; y <- r$lat[j]
+      rc <- terra::rowColFromCell(tpl, cl[bad])
+      h  <- terra::res(tpl) / 2
+      best_d <- rep(Inf, length(j)); best_c <- rep(NA_real_, length(j))
+      for (dr in -1:1) for (dc in -1:1) {
+        if (dr == 0 && dc == 0) next
+        c2 <- terra::cellFromRowCol(tpl, rc[, 1] + dr, rc[, 2] + dc)
+        ok <- !is.na(c2) & !is.na(v[c2])
+        if (!any(ok)) next
+        xy <- terra::xyFromCell(tpl, c2[ok])
+        dx <- pmax(abs(x[ok] - xy[, 1]) - h[1], 0) * 111320 * cos(y[ok] * pi / 180)
+        dy <- pmax(abs(y[ok] - xy[, 2]) - h[2], 0) * 110574
+        d  <- sqrt(dx^2 + dy^2)
+        better <- d < best_d[ok]
+        w  <- which(ok)[better]
+        best_d[w] <- d[better]; best_c[w] <- c2[ok][better]
+      }
+      on_land <- !is.na(terra::extract(land, cbind(x, y))[, 1])
+      move <- is.finite(best_d) & (on_land | best_d <= oc$snap_max_m)
+      n["snap_land"] <- sum(move & on_land); n["snap_sea"] <- sum(move & !on_land)
+      n["snap_dropped"] <- sum(!move)
+      xy <- terra::xyFromCell(tpl, best_c[move])
+      r$lon[j[move]] <- xy[, 1]; r$lat[j[move]] <- xy[, 2]
+      r$snapped[j[move]] <- TRUE
+      if (any(!move)) r <- r[-j[!move], ]
+    }
+  }
+  n["snapped"] <- nrow(r)
+  list(records = r, counts = n, cc_status = cc_status)
 }
 
 ## ---------------------------------------------------------------------------

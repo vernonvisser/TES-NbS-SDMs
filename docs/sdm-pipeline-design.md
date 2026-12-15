@@ -80,7 +80,8 @@ Decided (fixes):
 | MESS | computed per stack × warming level within the projection domain; MESS < 0 is a separate "novel" state, never counted as loss (Q4); Accessibility never included (register A2) |
 | Projection domain | the species' accessible area: land cells within the 500 km calibration buffer, at every warming level; NA outside (Q4, revised 2026-12-08) |
 | Pairing across levels | by simulation number, carried in layer names, never by position (register A1) |
-| Land mask | every projection masked by `rastNA` (register A14) |
+| Land mask | every projection masked by the v2 template (register A14): cells with **≥ 25 % land** and every predictor defined (Q15) |
+| Soil and Accessibility layers | **rebuilt from the 1 km sources by area-weighted mean** onto the 0.25° grid; v1's bilinear resampling left 79 mostly-land coastal cells NA (Q15) |
 | Buffer | geodesic 500 km (`sf_use_s2(TRUE)`, distance in metres), not 4.48° planar (C2) |
 | Fold check | 50 km spatial blocks, trying 5, then 4, then 3 folds; every fold must hold ≥ 5 presences, for every species, not only those with > 25 presences (B3, Q14). The fold count used is recorded per species; a species that fails all three is reported, never cross-validated on random folds |
 | Per-species state | each species runs in its own target, so nothing carries over between species (B7) |
@@ -203,6 +204,25 @@ The pipeline checks these counts and fails loudly if a species falls short.
      at +2/+3/+4 °C (median per-species difference about 1 point). The
      shortfall reflects a flat CV surface (Q13), not a poor subset, but the
      rule was fixed before the pilot and is kept.
+
+   **Switch to v2 occurrences (2026-12-15).** The pilot above ran on v1's
+   cleaned occurrence files and target-group raster as stand-ins. The SDM
+   targets now read the v2 occurrence stage (Q5): `cfg$occ_dir` and
+   `cfg$rast_back` point to `C:/sdm_v2/`, and re-cleaning re-runs the models.
+   - **Names.** Pool flags still come from the v1 species list (until Q9 and
+     A9), mapped to GBIF accepted names, so synonyms are modelled once.
+   - **Pilot list frozen** in `pipeline/pilot_species.csv` (the 150 species
+     selected on 2026-12-07). Re-drawing it would have kept only 39 species,
+     because the stratified draw shifts with any change in the eligible set.
+     All 150 have a v2 file with ≥ 25 cells; two are renamed
+     (*Dorotheanthus bellidiformis* → *Cleretum bellidiforme*, *Galenia
+     africana* → *Aizoon africanum*).
+   - **Wild records only** (`cfg$fit_cultivated = FALSE`): cultivated-flagged
+     records are left out of fitting until the planting models of Q8 exist.
+     Only 977 cleaned records are flagged, so the effect is negligible.
+   - The pilot summary on v1 occurrences is kept as
+     `C:/sdm_v2/model_summary_pilot_v1occ.csv`. Re-running the pilot on v2
+     data gives the data effect on the same 150 species.
 3. **Full run.** All species in at least one mainland pool (Q12). 8,086
    species reach 25 cells on the fresh occurrences; those that are neither
    mainland natives nor planting candidates drop out, but the set is still
@@ -476,6 +496,42 @@ Proposal: build the cultivated set from those two sources; fit a separate
 planting model only for dual-use species whose cultivated records add a
 meaningful number of new cells (e.g. ≥ 10 cells or ≥ 10 % more), and reuse the
 wild model otherwise. Decide after the download, when the numbers are known.
+
+**Cleaning revised after review (2026-12-15).** A step-by-step review of the
+first cleaning run (scores and evidence in the session record) led to these
+changes, all in `clean_records()`:
+- **Order:** coordinates → year → precision → de-duplication →
+  CoordinateCleaner → snapping. CoordinateCleaner now sees the original
+  coordinates; before, it ran on records already moved to cell centres.
+- **No urban test.** It is not a CoordinateCleaner default. It removed 9.5 %
+  of study-area records (89 % of everything CoordinateCleaner removed), mostly
+  real records around Cape Town, Durban and Pretoria. The tests are capitals,
+  centroids, equal, gbif and institutions. Records outside the extent (global
+  planting records, Q11) also get the sea test, against Natural Earth 50 m
+  land cached in `C:/sdm_v2/predictors/ne_50m_land/`.
+- **Failures are reported.** Each test runs on its own; one that errors keeps
+  the records, and is recorded as a target warning and in `cc_status` in the summary.
+  Before, a failure silently kept every record.
+- **Snapping (C6, with Q15).** A record in the extent whose cell is not in
+  the template moves to the nearest valid cell among its 8 neighbours,
+  measured to the cell edge. A record on land (1 km Accessibility pixel)
+  always moves. A record in the sea moves only if within 10 km, else it is
+  dropped as a coordinate error. Before, every record in an NA cell moved to
+  the *first* valid neighbour in scan order, land records included.
+- **Locality keywords are a review flag, not an exclusion.** `cult_keyword`
+  marks records whose GBIF locality mentions a garden, cultivation,
+  planting, plantation, nursery, arboretum, botanic, campus, orchard or
+  street tree. In a 500-species sample most hits were wild herbarium records
+  described relative to a place ("near Lowveld Botanic Garden", "edge of
+  pine plantation"), so the flag does not feed `cultivated`. It is kept for
+  the planting-model work and for review.
+- Unchanged: the quarter-degree rounding filter (either coordinate rounded),
+  uncertainty < 28 km, year ≥ 1950.
+
+On the same 500 species (two random batches) against the first run: 58,195
+records kept against 41,256, 14,533 study-area cells against 13,731, and 157
+species with ≥ 25 cells against 152. Snapping moved 1,051 land and 152 sea
+records and dropped 133.
 
 ### Q9. Native/alien status — decided: WCVP, regional main analysis, per-pixel sensitivity
 
@@ -768,3 +824,55 @@ they are reported and the jackknife fallback is reconsidered.
 *Ecology*; Pearson et al. 2007, *J. Biogeogr.*; Roberts et al. 2017,
 *Ecography*; Shcheglovitova & Anderson 2013, *Ecol. Model.*; Valavi et al.
 2019, *Methods Ecol. Evol.*
+
+### Q15. Coastal gaps in the soil and Accessibility layers — decided: rebuild by area-weighted mean, ≥ 25 % land (2026-12-15)
+
+**Problem.** The climate layers cover every cell of the grid, sea included, so
+the v1 land mask (`Output/rastNA.tif`, NA wherever any layer is NA) was set by
+the soil and Accessibility layers alone. `Code/Environmental_predictors.R`
+put SoilGrids on the 0.25° grid with a bilinear `resample()`, and
+Accessibility with `aggregate()` and then a bilinear `resample()`. Going from
+1 km to 0.25°, bilinear resampling reads only the few source pixels nearest
+each cell centre, so a mostly-land cell became NA whenever those pixels were
+sea, a lake or masked. The occurrence-cleaning review found 79 South African
+coastal cells, median land share 0.91, outside every model domain. Their
+records were snapped to a neighbouring cell (C6).
+
+**Decision.**
+- `pipeline/build_predictors.R` rebuilds the four SoilGrids layers and
+  Accessibility from their 1 km sources by area-weighted mean onto the
+  climate grid. Accessibility is Weiss et al. (2018) v1.0, the same source as
+  v1, downloaded clipped to the extent with `malariaAtlas`. Its exact
+  30-arcsecond grid aggregates by a factor of 30; SoilGrids uses GDAL
+  `average` resampling. Values barely change where v1 had them: r = 0.9997
+  for soil pH, 0.996 for Accessibility.
+- **Land = at least 25 % land**, with the land share taken as the share of
+  1 km Accessibility pixels with data. Accessibility is defined on all land,
+  towns included, whereas SoilGrids masks urban areas. A 50 % (majority)
+  rule was tried first and rejected: it left out the Cape Peninsula (land
+  share 0.49), Cape Town / Table Bay (0.30), Kogelberg (0.33) and the
+  Agulhas coast (0.34), which in a 500-species sample held about 15 % of
+  study-area records, so they would have been moved to a neighbouring
+  cell. At 25 % these cells keep their own climate and records. Cells under
+  25 % land stay out; their records are snapped (C6).
+- Land cells with no SoilGrids data at all (27, e.g. salt pans) take the mean
+  of neighbouring cells, iterated.
+- Climate layers are copied unchanged. The v2 stacks and template go to
+  `C:/sdm_v2/predictors/`; v1's `Output/Predictors` and `rastNA.tif` are not
+  touched.
+
+**Result.** The template goes from 10,932 to 11,519 valid cells: 587 added and
+none lost. Of the added cells, 264 were NA in v1 because of Accessibility
+alone, 190 because of soil alone and 133 because of both. 193 of them are
+entirely land, mostly lake and pan shores inland. (At 50 % the count was
+11,395; by nearest country those 463 were Mozambique 85, Madagascar 80,
+South Africa 78, Tanzania 49, Angola 40, others 131.) 259 cells with some
+land but < 25 % stay out.
+
+**Consequence.** The template feeds occurrence snapping, the target-group
+raster and every model domain, so the occurrence cleaning, `rast_back` and the
+whole pilot chain re-run. v1-vs-v2 comparisons have to note that the v2 domain
+is 5 % larger.
+
+**Reference.** Weiss, D.J. et al. 2018. A global map of travel time to cities
+to assess inequalities in accessibility in 2015. *Nature* 553: 333–336.

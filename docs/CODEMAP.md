@@ -29,13 +29,15 @@ for provenance and the v1-vs-v2 comparison.
 |---|---|---|
 | `pipeline/_targets.R` | **LIVE** | Target definitions: one dynamic branch per species through prep → tune → fit/project/MESS (accessible area) → three-state binary → summary. Currently at build step 2 (150-species pilot; `species_set` in config). |
 | `pipeline/_targets.yaml` | **LIVE** | Puts the store at `C:/sdm_v2/_targets`. |
-| `pipeline/R/config.R` | **LIVE** | Every modelling setting from the design doc. Marks the v1 inputs still used as stand-ins. |
-| `pipeline/R/inputs.R` | **LIVE** | Climate-stack table (HadGEM2-ES dropped, counts checked), grid template, species eligibility, timing-set and pilot selection, 12-stack tuning subset. |
+| `pipeline/R/config.R` | **LIVE** | Every modelling setting from the design doc. Occurrences and target-group raster from the v2 occurrence stage; predictor stacks and template from `build_predictors.R`; pool flags still from the v1 species list. |
+| `pipeline/R/inputs.R` | **LIVE** | Climate-stack table (HadGEM2-ES dropped, counts checked), grid template, species eligibility (v1 list names mapped to GBIF accepted names), timing-set and pilot selection, 12-stack tuning subset. |
 | `pipeline/R/sdm.R` | **LIVE** | Per-species steps. |
 | `pipeline/R/mess.R` | **LIVE** | Vectorised MESS (same definition as dismo / v1 `MESS.R`). |
-| `pipeline/R/occurrences.R` | **LIVE** | Occurrence stage (design Q5, Q8): GBIF name matching within Plantae, two GBIF downloads (study extent; global for planting candidates) and BIEN, cleaning with v1 bugs A11–A13, C6, C7 fixed, cultivated flag, target-group raster. Settings in `occ_config()`. Replaces v1 `GBIF_occ_download.R`, `BIEN_occurrences.R`, `Occurrence_data_cleaning.R`. |
+| `pipeline/R/occurrences.R` | **LIVE** | Occurrence stage (design Q5, Q8): GBIF name matching within Plantae, two GBIF downloads (study extent; global for planting candidates) and BIEN, cleaning with v1 bugs A11–A13, C6, C7 fixed (revised 2026-12-15: CoordinateCleaner before snapping, no urban test, nearest-cell snapping on the v2 template, locality keyword review flag), cultivated flag, target-group raster. Settings in `occ_config()`. Replaces v1 `GBIF_occ_download.R`, `BIEN_occurrences.R`, `Occurrence_data_cleaning.R`. |
 | `pipeline/R/eval_dismo.R` | **UTILITY** | Copy of v1 `Code/functions_dismo.R` (AUC, thresholds, Boyce), so the pipeline is self-contained. |
 | `pipeline/sens_multiplier.R` | **LIVE** | Pilot sensitivity (design Q13, §7): re-projects pilot species at the AICc and 12-stack-subset multipliers where they differ from the main rule, reading the targets store without rebuilding; writes `C:/sdm_v2/sens_multiplier.csv`. |
+| `pipeline/build_predictors.R` | **LIVE** (run once) | Design Q15: rebuilds the SoilGrids and Accessibility layers from 1 km sources by area-weighted mean, writes v2 copies of every climate stack and the v2 template (cells ≥ 25 % land) to `C:/sdm_v2/predictors/`. Downloads Accessibility 2015 with `malariaAtlas` if missing. Run from `pipeline/`, outside `targets`. |
+| `pipeline/pilot_species.csv` | **LIVE** | The 150 pilot species, frozen as selected on 2026-12-07 (design §7), so pilot results stay comparable; mapped to v2 accepted names when read. |
 
 ## 1. The v1 pipeline, in order
 

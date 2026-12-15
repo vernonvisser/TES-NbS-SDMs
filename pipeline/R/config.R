@@ -12,12 +12,12 @@ pipeline_config <- function() {
     ## ---- locations ---------------------------------------------------------
     root          = normalizePath("..", winslash = "/"),   # repo root
     out_dir       = "C:/sdm_v2/species",    # per-species products (local disk)
-    occ_dir       = "Output/Occurrences",   # STAND-IN: v1 cleaned occurrences,
-                                            # until the fresh download exists
-    pred_dir      = "Output/Predictors",
-    rastNA        = "Output/rastNA.tif",    # 0.25 deg template, cell IDs
-    rast_back     = "Output/rast_back.tif", # STAND-IN target-group counts (v1);
-                                            # to be rebuilt from v2 occurrences
+    occ_dir       = "C:/sdm_v2/occurrences", # v2 cleaned occurrences (design Q5)
+    pred_dir      = "C:/sdm_v2/predictors", # v2 stacks: soil and Accessibility
+                                            # rebuilt (build_predictors.R)
+    rastNA        = "C:/sdm_v2/predictors/template.tif",  # v2 template, cells
+                                            # >= 25% land, cell IDs
+    rast_back     = "C:/sdm_v2/rast_back.tif", # v2 target-group counts (Q5, Q10)
     scenario_file = "Output/Predictors/scenario_names.csv",
     quality_file  = "Output/Species_model_quality.csv",  # v1, timing set only
     species_file  = "Output/Species_list/Species_list_scenarios.csv",
@@ -31,6 +31,8 @@ pipeline_config <- function() {
 
     ## ---- data rules (design Q2, Q10, C2) -----------------------------------
     min_pres      = 25,         # de-duplicated presences, one per cell
+    fit_cultivated = FALSE,     # wild records only; planting models from
+                                # cultivated records are a later stage (Q8)
     buffer_m      = 500000,     # geodesic distance from nearest presence
     background    = "target_group",  # or "uniform" (sensitivity test)
 

@@ -2,8 +2,20 @@
 ### Inputs: climate stacks, grid template, species selection
 #******************************************************************************
 
-#' Path under the repository root.
-rp <- function(cfg, ...) file.path(cfg$root, ...)
+#' Path under the repository root; absolute paths (the v2 products on local
+#' disk, C:/sdm_v2/...) are returned unchanged.
+rp <- function(cfg, ...) {
+  p <- file.path(...)
+  ifelse(grepl("^([A-Za-z]:|/)", p), p, file.path(cfg$root, p))
+}
+
+#' Species-list names (v1, underscored) to the GBIF accepted species of the v2
+#' occurrence stage (design Q5: synonyms merged, register A11, A13). NA where
+#' the name was rejected. `nm` is the cand_names target.
+to_v2 <- function(sp, nm) {
+  k <- nm[nm$keep, ]
+  gsub(" ", "_", k$species[match(gsub("_", " ", sp), k$name)])
+}
 
 #' One row per climate stack file the pipeline uses: simulation number (the
 #' row of scenario_names.csv, i.e. the n in env_stack<n>), warming level, path.
@@ -40,21 +52,22 @@ load_template <- function(cfg) {
 #' de-duplication to cells.
 #' NOTE: flags currently come from the v1 species list; the corrected flags
 #' (register A9, A10; WCVP, design Q9) replace this when those targets exist.
-eligible_species <- function(cfg) {
+eligible_species <- function(cfg, nm) {
   sc <- utils::read.csv(rp(cfg, cfg$species_file), stringsAsFactors = FALSE)
   sc$sp <- gsub(" ", "_", sc$name)
   sc <- sc[!duplicated(sc$sp), ]
   nat <- as.logical(sc$native_afr); nat[is.na(nat)] <- FALSE
   pool <- nat | sc$NbS_afforestation %in% 1 | sc$NbS_agroforestry %in% 1
-  sp <- sc$sp[pool]
+  sp <- unique(stats::na.omit(to_v2(sc$sp[pool], nm)))
   sp[file.exists(rp(cfg, cfg$occ_dir, paste0(sp, ".csv")))]
 }
 
 #' Ten species spanning the range of buffer size and presence count, for the
 #' timing step (design section 7, step 1). Deterministic.
-timing_species <- function(cfg, n = 10) {
+timing_species <- function(cfg, nm, n = 10) {
   q  <- utils::read.csv(rp(cfg, cfg$quality_file), stringsAsFactors = FALSE)
-  q  <- q[q$species %in% eligible_species(cfg) & q$num_pres >= cfg$min_pres, ]
+  q$species <- to_v2(q$species, nm); q <- q[!duplicated(q$species), ]
+  q  <- q[q$species %in% eligible_species(cfg, nm) & q$num_pres >= cfg$min_pres, ]
   ob <- q[order(q$num_back), ]
   op <- q[order(-q$num_pres), ]
   pick <- c(head(ob$species, 2), tail(ob$species, 2), head(op$species, 2))
@@ -69,11 +82,21 @@ timing_species <- function(cfg, n = 10) {
 #' v1's chosen multiplier is not used as a stratum: v1 indexed regmult wrongly
 #' (register A3), so its values are not the multipliers actually fitted.
 #' Deterministic (cfg$seed).
-pilot_species <- function(cfg, n = 150, per_pool = 6) {
+#' The selection was made once (2026-12-07, on the v1 occurrence files) and is
+#' frozen in pilot_species.csv, so pilot results stay comparable across
+#' pipeline changes; `pilot_file` maps that list to v2 accepted names. Without
+#' a file, the stratified selection below runs afresh.
+pilot_species <- function(cfg, nm, pilot_file = NULL, n = 150, per_pool = 6) {
+  if (!is.null(pilot_file)) {
+    sp <- to_v2(utils::read.csv(pilot_file, stringsAsFactors = FALSE)$species, nm)
+    sp <- unique(stats::na.omit(sp))
+    return(sort(sp[file.exists(rp(cfg, cfg$occ_dir, paste0(sp, ".csv")))]))
+  }
   q  <- utils::read.csv(rp(cfg, cfg$quality_file), stringsAsFactors = FALSE)
-  q  <- q[q$species %in% eligible_species(cfg) & q$num_pres >= cfg$min_pres, ]
+  q$species <- to_v2(q$species, nm); q <- q[!duplicated(q$species), ]
+  q  <- q[q$species %in% eligible_species(cfg, nm) & q$num_pres >= cfg$min_pres, ]
   sc <- utils::read.csv(rp(cfg, cfg$species_file), stringsAsFactors = FALSE)
-  sc$sp <- gsub(" ", "_", sc$name); sc <- sc[!duplicated(sc$sp), ]
+  sc$sp <- to_v2(gsub(" ", "_", sc$name), nm); sc <- sc[!duplicated(sc$sp), ]
   sc <- sc[sc$sp %in% q$species, ]
   nat <- as.logical(sc$native_afr) %in% TRUE
   pools <- list(

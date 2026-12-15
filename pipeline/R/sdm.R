@@ -94,6 +94,8 @@ sdm_prep <- function(species, cfg, stacks) {
   out <- list(species = species, status = "ok")
   tpl <- load_template(cfg)
   occ <- utils::read.csv(rp(cfg, cfg$occ_dir, paste0(species, ".csv")))
+  if (!isTRUE(cfg$fit_cultivated) && !is.null(occ$cultivated))
+    occ <- occ[!occ$cultivated %in% TRUE, ]
 
   # presences: one per land cell
   cells <- terra::cellFromXY(tpl$r, cbind(occ$lon, occ$lat))
