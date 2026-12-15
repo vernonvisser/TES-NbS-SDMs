@@ -160,28 +160,37 @@ gbif_fetch <- function(sub, oc) {
 #' BIEN records for the study countries, cultivated included and flagged (Q8),
 #' native and introduced records both (natives.only = FALSE). Records BIEN took
 #' from GBIF are dropped, since the GBIF download already holds them.
+#' Each country is saved to raw/bien_countries/ as it finishes, so a failed or
+#' interrupted run only redoes the countries not yet saved.
 bien_download <- function(oc) {
-  dir.create(oc$raw_dir, recursive = TRUE, showWarnings = FALSE)
+  cdir <- file.path(oc$raw_dir, "bien_countries")
+  dir.create(cdir, recursive = TRUE, showWarnings = FALSE)
+  keep_cols <- c("scrubbed_species_binomial", "latitude", "longitude",
+                 "date_collected", "datasource", "dataset",
+                 "is_cultivated_observation", "observation_type", "query_country")
   parts <- lapply(oc$bien_countries, function(ct) {
-    for (a in 1:3) {
+    f <- file.path(cdir, paste0(gsub("[^A-Za-z]", "_", ct), ".parquet"))
+    if (file.exists(f)) return(as.data.frame(arrow::read_parquet(f)))
+    r <- NULL
+    for (a in 1:5) {
       r <- tryCatch(BIEN::BIEN_occurrence_country(country = ct, cultivated = TRUE,
                                                   natives.only = FALSE,
                                                   observation.type = TRUE),
                     error = function(e) NULL)
-      if (!is.null(r)) break
-      Sys.sleep(30 * a)
+      if (is.data.frame(r) && nrow(r) > 0) break  # empty = failed query
+      r <- NULL
+      Sys.sleep(60 * a)
     }
     if (is.null(r)) stop("BIEN download failed for ", ct)
     r$query_country <- ct
+    r <- r[, intersect(keep_cols, names(r)), drop = FALSE]
+    r$date_collected <- as.character(r$date_collected)
+    arrow::write_parquet(r, f)
+    message(format(Sys.time()), " BIEN ", ct, ": ", nrow(r), " records")
     r
   })
-  b <- do.call(rbind, lapply(parts, function(p) {
-    keep <- intersect(c("scrubbed_species_binomial", "latitude", "longitude",
-                        "date_collected", "datasource", "dataset",
-                        "is_cultivated_observation", "observation_type",
-                        "query_country"), names(p))
-    p[, keep, drop = FALSE]
-  }))
+  cols <- Reduce(intersect, lapply(parts, names))
+  b <- do.call(rbind, lapply(parts, function(p) p[, cols, drop = FALSE]))
   b <- b[!is.na(b$scrubbed_species_binomial) & !is.na(b$latitude) &
            !b$datasource %in% "GBIF", ]
   f <- file.path(oc$raw_dir, "bien.parquet")
@@ -215,7 +224,11 @@ occ_batches <- function(occ_species, oc) {
 #' with the columns the cleaning needs (lower-case GBIF names).
 read_gbif <- function(dir, keys) {
   if (is.null(dir) || !length(keys)) return(NULL)
-  ds <- arrow::open_dataset(dir)
+  # GBIF's SIMPLE_PARQUET holds thousands of part-files, some 0 bytes, which
+  # arrow refuses to open; read only the non-empty parts.
+  fs <- list.files(dir, full.names = TRUE, recursive = TRUE)
+  fs <- fs[file.size(fs) > 0]
+  ds <- arrow::open_dataset(fs, format = "parquet")
   nm <- tolower(names(ds))
   want <- c("gbifid", "specieskey", "decimallatitude", "decimallongitude",
             "coordinateuncertaintyinmeters", "year", "basisofrecord",
@@ -328,7 +341,8 @@ clean_records <- function(r, tpl, urban, oc) {
     if (any(sea)) {
       adj <- terra::adjacent(tpl, cl[sea], directions = "queen")
       new <- apply(adj, 1, function(a) { a <- a[!is.na(a) & !is.na(v[a])]
-        if (length(a)) a[1] else NA })   # first land neighbour
+        if (length(a)) a[1] else NA_real_ })   # first land neighbour
+      new <- as.numeric(new)                    # all-NA would be logical
       xy  <- terra::xyFromCell(tpl, new)
       j   <- i[sea]
       r$lon[j] <- ifelse(is.na(new), r$lon[j], xy[, 1])
