@@ -203,7 +203,11 @@ The pipeline checks these counts and fails loudly if a species falls short.
      at +2/+3/+4 °C (median per-species difference about 1 point). The
      shortfall reflects a flat CV surface (Q13), not a poor subset, but the
      rule was fixed before the pilot and is kept.
-3. **Full run.** All species.
+3. **Full run.** All species in at least one mainland pool (Q12). 8,086
+   species reach 25 cells on the fresh occurrences; those that are neither
+   mainland natives nor planting candidates drop out, but the set is still
+   roughly twice v1, so compute is roughly twice the pilot-based estimate
+   (Q5 result).
 4. **Post-processing and figures** from the new outputs only.
 
 ## 8. Questions and decisions
@@ -343,6 +347,51 @@ downloads afresh and runs the corrected cleaning:
   extent, and for every planting candidate (global records, `in_extent`
   column). The target-group raster (Q10) is rebuilt from all cleaned
   in-extent records of every candidate species.
+
+**Result (download 2026-12-09, cleaning 2026-12-10).** GBIF extent download
+3.41 M records (DOI 10.15468/dl.zpshh3), global planting download 20.3 M
+(10.15468/dl.qtragw); BIEN 1.27 M, of which 125 k not sourced from GBIF.
+28,416 accepted species (422 synonyms merged, 261 names rejected for review).
+Cleaning: 23.8 M raw → 10.1 M kept; 2.5 M undated records dropped. **8,086
+species have ≥ 25 cells in the extent**, against 4,802 with > 20 in v1.
+
+The gain is new data, not a pipeline artefact (checked 2026-12-15 against
+v1's cleaned files and its raw 2023 download):
+
+| v2-qualifying species | n |
+|---|---|
+| Modelled in v1 | 4,625 |
+| Below v1's 20-cell threshold (median 14 cells in v1, 34 in v2) | 3,180 |
+| ≥ 20 cells in v1 but not modelled | 189 |
+| Not in v1's list or 0 v1 records | 92 |
+
+158 v1-modelled species fall below 25 cells in v2. For a sample of the 3,180,
+only 18 % of v2 records were in v1's cleaned files. The new records are
+mainly **BODATSA** (SANBI's herbarium database; GBIF publication date June
+2026, none of its records in v1's download, 96 % dated before 2023) and
+**iNaturalist** growth (about two-thirds of its records for these species
+are absent from v1's download, both new observations and older ones that
+have appeared since). BIEN adds little: on GBIF records alone 3,157 of the
+3,180 still qualify. Unmatched v1 names account for 20 species at most.
+
+Consequences:
+- **BODATSA coordinates are quarter-degree-square centroids** (x.125, x.375,
+  …; no uncertainty recorded). They pass the rounding filter and fall in
+  exactly the right cell of the 0.25° grid, which is aligned on whole
+  degrees. Harmless at this resolution; state it in the methods, and it
+  rules out a finer grid without dropping them.
+- **The restoration pool roughly doubles.** Restoration is every species
+  native to the mainland, aliens excluded (Q12; confirmed 2026-12-15), so it
+  takes every native among the 8,086. The exact size waits on WCVP status
+  (Q9). The planting pools are fixed lists and barely change.
+- **Compute roughly doubles** against the ~2,500 core-hours estimated from the
+  pilot (§7), to perhaps 2–3 weeks on 12 workers. Recompute once the pool is
+  known.
+- **The v1 comparison mixes the corrected pipeline with about three years of
+  new data.** To isolate the pipeline effect, compare on the 4,625 species
+  both versions model, and report the data growth separately. It is a methods
+  point in its own right: BODATSA substantially improves South African
+  coverage.
 
 ### Q6. Packages — decided: `renv`
 
