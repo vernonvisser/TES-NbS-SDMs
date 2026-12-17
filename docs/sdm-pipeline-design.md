@@ -223,11 +223,44 @@ The pipeline checks these counts and fails loudly if a species falls short.
    - The pilot summary on v1 occurrences is kept as
      `C:/sdm_v2/model_summary_pilot_v1occ.csv`. Re-running the pilot on v2
      data gives the data effect on the same 150 species.
-3. **Full run.** All species in at least one mainland pool (Q12). 8,086
-   species reach 25 cells on the fresh occurrences; those that are neither
-   mainland natives nor planting candidates drop out, but the set is still
-   roughly twice v1, so compute is roughly twice the pilot-based estimate
-   (Q5 result).
+
+   **Result (pilot on v2 occurrences, 2026-12-17).** Same 150 species, same
+   pipeline, run on the revised cleaning (Q8) and rebuilt predictors (Q15).
+   All 150 fitted and passed the checks. Summary kept as
+   `C:/sdm_v2/model_summary_pilot_v2occ.csv`.
+
+   | Median per species | v1 occurrences | v2 occurrences |
+   |---|---|---|
+   | Presence cells | 56.5 | 108 |
+   | Background points | 3,003 | 4,199 |
+   | Accessible-area cells | 4,395 | 5,653 |
+   | CV AUC | 0.844 | 0.882 |
+   | CV Boyce | 0.745 | 0.848 |
+   | CV OR10 | 0.139 | 0.129 |
+   | Lost share at +2 °C | 0.112 | 0.139 |
+   | Gained share at +2 °C | 0.036 | 0.045 |
+
+   - **Fewer weak models:** Boyce < 0.5 for 3 species (17 before), AUC < 0.7
+     for 3 (11 before). Part of this is that CV scores rise with more data.
+   - **The selected multiplier moved for 89 of 148 species** (the two renamed
+     species not compared; r = 0.33 between runs). The CV surface is flat
+     (Q13), so small data changes shift the optimum.
+   - **Range change shifts.** Per-species correlation between runs: lost share
+     at +2 °C r = 0.74, gained r = 0.56. Data changes alone move results this
+     much, which is why the v1 comparison must separate data growth from
+     pipeline effects (Q5 consequences).
+   - **Compute: 384 core-hours** (43.5 h wall on 10 workers); tuning is 97 %.
+     Median 1.6 h per species, maximum 18 h. Time per species fits
+     presences^0.8 × background^1.0 (log-log, R² = 0.99).
+3. **Full run.** All species in at least one mainland pool (Q12). 8,588
+   species reach 25 cells after the revised cleaning (8,086 before); those
+   that are neither mainland natives nor planting candidates drop out.
+   **Compute estimate (2026-12-17): about 9,800 core-hours (≈ 34 days on 12
+   workers)** for all 8,588, from the pilot timing model above (median 51
+   cells, so about 0.5 h per species; background count predicted from
+   presences, so rough). That is about twice the Q5 estimate. Recompute once
+   the pool is known (Q9); the tuning-subset rule above was the main lever
+   and was not adopted.
 4. **Post-processing and figures** from the new outputs only.
 
 ## 8. Questions and decisions
@@ -406,7 +439,8 @@ Consequences:
   (Q9). The planting pools are fixed lists and barely change.
 - **Compute roughly doubles** against the ~2,500 core-hours estimated from the
   pilot (§7), to perhaps 2–3 weeks on 12 workers. Recompute once the pool is
-  known.
+  known. *Superseded 2026-12-17:* the pilot on v2 occurrences puts it at about
+  9,800 core-hours (§7, step 3).
 - **The v1 comparison mixes the corrected pipeline with about three years of
   new data.** To isolate the pipeline effect, compare on the 4,625 species
   both versions model, and report the data growth separately. It is a methods
