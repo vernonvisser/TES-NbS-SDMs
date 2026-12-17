@@ -86,7 +86,7 @@ Decided (fixes):
 | Fold check | 50 km spatial blocks, trying 5, then 4, then 3 folds; every fold must hold ≥ 5 presences, for every species, not only those with > 25 presences (B3, Q14). The fold count used is recorded per species; a species that fails all three is reported, never cross-validated on random folds |
 | Per-species state | each species runs in its own target, so nothing carries over between species (B7) |
 | Quality checks | per species: layer counts per level, share of cells with MESS ≥ 0 at baseline (fail if 0), non-empty binary maps; failures listed in one table |
-| Multiplier grid | `c(0.5, 1, 1.5, 2, 3, 4, 6, 8)` (Q13). The timing run used `c(0.25, 0.5, 1, 2, 3, 4)` and AUC selection picked 0.25 for every species. Kept after the pilot: 57 % pick 8 because the CV surface is flat, and the AICc comparison shows the choice does not change pooled results (Q13) |
+| Multiplier grid | **`c(0.5, 1, 2, 4, 8)` for the full run** (coarsened 2026-12-17, Q13); the pilot used `c(0.5, 1, 1.5, 2, 3, 4, 6, 8)`. The timing run used `c(0.25, 0.5, 1, 2, 3, 4)` and AUC selection picked 0.25 for every species. Kept after the pilot: 57 % pick 8 because the CV surface is flat, and the AICc comparison shows the choice does not change pooled results (Q13) |
 | Threshold | max sensitivity + specificity, from CV at the selected multiplier, applied to final models fitted with that same multiplier |
 | Variable importance | baseline stack only, 10 permutations |
 
@@ -260,7 +260,8 @@ The pipeline checks these counts and fails loudly if a species falls short.
    cells, so about 0.5 h per species; background count predicted from
    presences, so rough). That is about twice the Q5 estimate. Recompute once
    the pool is known (Q9); the tuning-subset rule above was the main lever
-   and was not adopted.
+   and was not adopted. The coarser multiplier grid (Q13, 2026-12-17) cuts
+   this by roughly 3,000 core-hours.
 4. **Post-processing and figures** from the new outputs only.
 
 ## 8. Questions and decisions
@@ -809,6 +810,33 @@ Ecol. Evol.*
   no averaging across multipliers is used. Single-species maps carry the
   caveat. The AICc comparison goes in the supplement. `aicc_check` is
   switched off for the full run.
+
+**Grid coarsened to `c(0.5, 1, 2, 4, 8)` for the full run (decided
+2026-12-17).** Prompted by the compute estimate (§7, step 3: ~9,800
+core-hours, tuning 97 %). Checked on the pilot rerun on v2 occurrences, with
+no new tuning: the rule was re-applied to the CV table restricted to the five
+values, and species whose choice differs were re-projected
+(`pipeline/sens_regmult_band.R`, `C:/sdm_v2/sens_band.csv`).
+- **Flat surface, again.** A median species has 4-5 of the 8 multipliers
+  tied under the rule (all 8 for 28 species); across the grid CV AUC varies
+  by a median 0.018 and OR10 by 0.04.
+- **Coarse grid.** Same choice for 79 % of species, within a factor of 2 for
+  all (it moves one step down: 1.5 → 1, 3 → 2, 6 → 4). CV AUC loss ≤ 0.002.
+  Re-projecting the 31 that differ: no share changes by > 0.1 (max lost
+  difference 0.08 at +4 °C); pilot means move ≤ 0.1 points; rank correlation
+  ≥ 0.996; baseline range size 0.83-1.10×.
+- **Opposite end of the tied set** (lowest instead of highest tied
+  multiplier, 146 species): pilot means move ≤ 1.1 points for lost, ≤ 0.5
+  for novel, and gains rise by 1.4-1.6 points; rank r 0.90-0.96. Per species
+  it matters: at +4 °C 20 % change their lost share by > 0.10 (max 0.42),
+  baseline range size 0.78-1.34× (10th-90th percentile), and the difference
+  grows with the multiplier jump (ρ = 0.57). This confirms the AICc finding:
+  pool-level results are robust, single-species results carry the caveat.
+- **Saving.** About a third of tuning, roughly 3,000 core-hours (less than
+  3/8 because the slow low multipliers stay).
+- **Defence.** The grid was chosen after seeing pilot results, but it is the
+  natural doubling spacing over the same range, and its cost in results is
+  measured above. The selection rule is unchanged.
 
 ### Q14. Species that can't be split into spatial folds — decided: fall back to 3 folds, ≥ 5 presences per fold
 

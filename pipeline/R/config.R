@@ -38,7 +38,7 @@ pipeline_config <- function() {
 
     ## ---- model (design section 3, Q1, Q13) ---------------------------------
     features      = "lqp",
-    reg_grid      = c(0.5, 1, 1.5, 2, 3, 4, 6, 8),   # design Q13
+    reg_grid      = c(0.5, 1, 2, 4, 8),   # design Q13 (coarse grid, 2026-12-17)
     aicc_check    = TRUE,       # AICc selection as well (pilot sensitivity, Q13);
                                 # FALSE for the full run
     corcut        = 0.7,        # covsel collinearity cut-off
