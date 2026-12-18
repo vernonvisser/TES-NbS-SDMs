@@ -375,10 +375,13 @@ clean_records <- function(r, tpl, land, seas, oc) {
   n["undated"] <- sum(undated)
   r <- r[(!undated & r$year >= oc$min_year) | (undated & oc$keep_undated), ]
   n["year"] <- nrow(r)
-  # uncertainty and quarter-degree rounding (v1 rules)
+  # uncertainty (v1 rule) and quarter-degree rounding: dropped only when BOTH
+  # coordinates sit on a quarter degree. v1 dropped either; one coordinate on
+  # a quarter is mostly a whole-minute reading (00/15/30/45') of a precise
+  # specimen (design Q5, decided 2026-12-18)
   r <- r[is.na(r$uncert) | r$uncert < oc$max_uncert_m, ]
   q <- c(0, 0.25, 0.5, 0.75)
-  r <- r[!((r$lon - floor(r$lon)) %in% q | (r$lat - floor(r$lat)) %in% q), ]
+  r <- r[!((r$lon - floor(r$lon)) %in% q & (r$lat - floor(r$lat)) %in% q), ]
   n["precision"] <- nrow(r)
   # de-duplicate (A12): one record per coordinate and cultivated status,
   # preferring GBIF

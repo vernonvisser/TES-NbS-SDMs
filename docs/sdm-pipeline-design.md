@@ -390,8 +390,8 @@ downloads afresh and runs the corrected cleaning:
 - **Cleaning** (`pipeline/R/occurrences.R`), per species, in this order, with
   counts after each step in `occurrence_summary.csv`: valid non-zero
   coordinates; year ≥ 1950 (C7; undated dropped unless `keep_undated`, and
-  counted); uncertainty < 28 km and no quarter-degree-rounded coordinates
-  (v1); in the study extent, sea points next to land moved to the nearest land
+  counted); uncertainty < 28 km (v1) and not both coordinates on a quarter
+  degree (v1 dropped either; changed 2026-12-18, see below); in the study extent, sea points next to land moved to the nearest land
   cell and other sea points dropped (C6); one record per coordinate and
   cultivated status, preferring GBIF (A12); CoordinateCleaner capitals,
   centroids, equal, gbif, institutions, urban (v1). GBIF records are flagged
@@ -455,6 +455,16 @@ library is R 4.4.0 with terra 1.8.60, maxnet 0.1.4, blockCV 3.1.4,
 covsel 1.0.0. These reproduce the CHPC (R 4.2.0) fits exactly: five species
 refitted on 2026-12-04 matched the CHPC AUC, Boyce and thresholds to four
 decimal places.
+
+**Done (2026-12-18), lockfile only.** `renv.lock` records the library the
+pipeline actually runs on: R 4.4.0 and 179 packages, from the 23 the pipeline
+uses (found by `renv::dependencies("pipeline")` plus the `targets` package
+lists). It was written with `renv::snapshot(packages = …)` and the project is
+**not** activated (no `.Rprofile`, no project library), so nothing was
+reinstalled before the full run. To rebuild elsewhere: `renv::restore()` in a
+fresh R 4.4.0. covsel comes from GitHub (N-SDM/covsel) and rWCVPdata from
+matildabrown.r-universe.dev; both sources are in the lockfile. Re-snapshot if
+a package is added.
 
 ### Q7. HadGEM2-ES precipitation variables are wrong — decided: drop HadGEM2-ES
 
@@ -560,8 +570,23 @@ changes, all in `clean_records()`:
   described relative to a place ("near Lowveld Botanic Garden", "edge of
   pine plantation"), so the flag does not feed `cultivated`. It is kept for
   the planting-model work and for review.
-- Unchanged: the quarter-degree rounding filter (either coordinate rounded),
-  uncertainty < 28 km, year ≥ 1950.
+- Unchanged: uncertainty < 28 km, year ≥ 1950.
+
+**Rounding filter: both coordinates, not either (decided 2026-12-18).** Of
+3.25 M GBIF extent records passing the year and uncertainty filters, the v1
+rule (either coordinate on .00/.25/.50/.75) dropped 55,281 (1.7%); requiring
+both drops 9,497 (0.3%). The 45,784 with one coordinate on a quarter are 96%
+herbarium specimens whose other coordinate mostly has 5–6 decimals: whole-
+minute georeferences (00, 15, 30 or 45′ is a quarter degree; about 13% of
+minute-precision records), precise to ~2 km, which is fine on the 0.25° grid.
+Records rounded to a quarter-degree grid have both coordinates rounded and are
+still dropped; BODATSA's x.125 centroids pass under either rule.
+
+**BIEN Namibia (checked 2026-12-18): no refetch.** BIEN returned 101 Namibian
+records against 16,483 for Botswana, but the pipeline keeps only records BIEN
+did not take from GBIF, and those are in line with the neighbours (Namibia 88,
+Botswana 140, Angola 64, Zimbabwe 410). A fuller Namibian return would be
+almost all GBIF-sourced and dropped.
 
 On the same 500 species (two random batches) against the first run: 58,195
 records kept against 41,256, 14,533 study-area cells against 13,731, and 157
