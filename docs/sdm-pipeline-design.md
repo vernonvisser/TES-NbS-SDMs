@@ -635,6 +635,139 @@ can disperse across the mainland study region; the per-pixel version tests
 whether restoration results depend on counting species far outside their
 native units.
 
+**Result (built 2026-12-17; `pipeline/R/status.R`, target `status_files`).**
+WCVP version 16 (4 June 2026), rWCVP 1.3.1, rWCVPdata 0.8.0. Outputs in
+`C:/sdm_v2/status/`. It covers all 28,416 occurrence-stage species keys (GBIF
+accepted species).
+
+*Name matching.* `wcvp_match_names()` took 2.3 h on this set: each fuzzy query
+scans all 1.4 M WCVP names. It also matched across genera (algae and mosses
+onto unrelated flowering plants, e.g. *Nitella mucronata* → *Hirtella
+mucronata*). The same logic now runs as table lookups (2 min) against WCVP
+species-rank names that resolve to an accepted taxon. Steps, in order:
+
+| Step | Species |
+|---|---|
+| Exact | 27,357 |
+| Exact, ignoring the hybrid sign (GBIF writes *Citrus limon* for *Citrus × limon*) | 53 |
+| Exact on another name GBIF merged into the species | 22 |
+| Manual override, genus spelling variants (`pipeline/status_overrides.csv`, e.g. *Stadmania* → *Stadtmannia*) | 8 |
+| Exact after WCVP's respelling of *caffer* epithets (*caffra* → *afra*) | 41 |
+| Fuzzy, edit distance ≤ 2, same genus and same first two epithet letters | 146 |
+| Unmatched (mostly bryophytes and algae, which WCVP does not cover) or ambiguous | 770 |
+
+- The epithet-prefix rule rejects near-homonyms such as *Salicornia pillansii* → *S. pallasii*.
+- Homonyms are resolved to the one candidate recorded in the study area (20 species).
+- Every distance-2 fuzzy match left was checked by eye. All are spelling or gender variants of the same name.
+- Fuzzy, ambiguous and unmatched names are listed in `status_review.csv`.
+
+*Status source.* WCVP gives the status for 27,653 species (34 of them through
+record names and 12 through the concept table, below). The v1 fallback
+(step 4) is used for 25, and 738 have no status. A species with no status is in
+no pool.
+
+*Pools*, among the 8,588 species with ≥ 25 wild cells:
+
+| Pool | Species |
+|---|---|
+| In at least one pool | 7,070 |
+| Restoration (mainland native) | 6,990 |
+| Agroforestry | 207 (197 native, 10 alien) |
+| Afforestation | 147 (70 native, 76 alien, 1 no status) |
+
+- 147 eligible species have no status. Almost all are bryophytes, so they drop out of the pools correctly.
+- Across all candidates, 296 species are flagged for agroforestry and 310 for afforestation.
+
+*Against the v1 flags* (4,244 v1 species that map to a v2 species):
+- Native status agrees for 4,174.
+- 64 move from alien to native. Most are the A10 lookup failures, e.g. *Securidaca longipedunculata*, *Dichrostachys cinerea*, *Harpephyllum caffrum*, *Croton sylvaticus*, *Grewia bicolor*.
+- 6 move from native to alien: *Morus alba*, *Sonchus asper*, *Solanum chrysotrichum* (WCVP records them introduced), *Persicaria lapathifolia* and *Berula erecta* (introduced per WCVP, disputed in floras), and *Arthropteris monocarpa* (no WCVP route to an African taxon).
+- All 159 v1 agroforestry species keep the flag, and 23 more gain it. That gives 182 of the 183 expected under A9; the missing one is *Pouteria adolfi-friedericii*, which matches no candidate name.
+- All 90 v1 afforestation species keep the flag, plus 2.
+
+*Not recorded in the study area.* For 912 eligible species, WCVP records the
+taxon matched to the GBIF name neither native nor introduced in any study unit.
+- 785 occur mainly in Madagascar, outside the Q12 scope.
+- 127 have ≥ 25 mainland cells. Most are garden or plantation aliens with no WCVP introduced record (*Vinca major*, *Plumeria rubra*, *Pinus pinaster*). They stay not native and are flagged `wcvp_not_in_study_area` in the review table.
+- Some are African natives filed by WCVP under other names. The two layers below handle them.
+
+*Status describes the modelled species concept (decided 2026-12-18).* The model
+unit is the GBIF accepted species (Q5), and GBIF merges several names into it.
+Status is therefore assessed on the same names, in three layers. Their union
+gives the WCVP taxa whose distributions set the species' status and native
+units.
+
+1. **The matched name.** The WCVP taxon matched to the GBIF accepted name (as above).
+2. **Record names.** Target `record_names_tbl` collects the names under which the species' records inside the study extent are filed: GBIF's matched `scientificname` with authorship, and BIEN's scrubbed name. Each name with ≥ 5 records is matched to WCVP at any rank.
+   - Authorship decides between homonyms. For example, "*Xylopia parviflora* (A.Rich.) Benth." resolves to *X. longipetala*, not to the South American *X. parviflora* Spruce.
+   - An infraspecific name that WCVP lacks, mostly autonyms, falls back to its species.
+   - These taxa count only if the matched name is native, or if at least half (`record_share` = 0.5) of the species' resolved records are filed under names WCVP treats as mainland natives.
+   - The majority rule stops a few stray names from flipping an alien. With "any record name" instead, *Solanum nigrum* turned native through 8 of 1,472 records filed as *S. humile*, and *Achyranthes aspera* through one forma.
+   - 34 species are native through this layer (`native_via = "record_names"`), e.g.:
+
+     | Species | Share | WCVP taxa |
+     |---|---|---|
+     | *Xylopia parviflora* | 100% | *X. longipetala*, *X. holtzii* |
+     | *Senegalia polyacantha* | 67% | subsp. *campylacantha* |
+     | *Pteridium aquilinum* | 74% | *P. capense*, *P. centrali-africanum* |
+     | *Gymnosporia acuminata* | 99% | *Maytenus acuminata* |
+     | *Microcos heterotricha* | 100% | *Grewia transzambesica* |
+     | *Salicornia pillansii* | 100% | *Sarcocornia pillansii* |
+
+     The rest are southern African natives whose GBIF name had no WCVP status, e.g. *Coccinia palmata* (filed as *C. mackenii*), several *Erica* and *Bijlia*.
+   - `record_names.csv` lists every name, its count and its WCVP taxon.
+3. **Concept table, residual cases.** Used where nearly all records carry a GBIF name that WCVP applies to a non-African taxon, so the records cannot show the African concept. `pipeline/status_concepts.csv` holds 12 species (18 rows: ids checked against names when the target runs).
+   - A row needs both of the following. Checked on maps 2026-12-18 for the medium-confidence rows (`C:/sdm_v2/status/maps/`).
+     - WCVP's own synonymy (an infraspecific, synonym or illegitimate name) links the GBIF name to the African taxon.
+     - The records fall in that taxon's native range.
+
+| GBIF name | WCVP taxa of the African populations | Confidence |
+|---|---|---|
+| *Phyllanthus reticulatus* | *P. polyspermus* | high |
+| *Asplenium theciferum* | *A. concinnum* | high |
+| *Polystachya concreta* | *P. mauritiana* | high |
+| *Azolla pinnata* | *A. africana* | high |
+| *Potamogeton octandrus* | *P. parvifolius* | high |
+| *Athyrium scandicinum* | *A. newtonii* | high |
+| *Anisopappus chinensis* | *A. africanus*, *A. buchwaldii* | high |
+| *Didymochlaena truncatula* | *D. dimidiata*, *D. spinulosa* | high |
+| *Hibiscus trionum* | *H. tridactylites* | high |
+| *Ptisana fraxinea* | *P. sorbifolia* (two-thirds of records are Malagasy) | medium |
+| *Rubus apetalus* | *R. adolfi-friederici*, *R. exsuccus* | medium |
+| *Barleria prionitis* | *B. ameliae*, *B. delagoensis*, *B. prionitoides*, *B. tanzaniana* | medium |
+
+Left as WCVP has them:
+- *Arthropteris monocarpa* (WCVP: Réunion only);
+- *Ophioglossum vulgatum* (47% of records under *O. sarcophyllum*, below the majority);
+- *Suaeda fruticosa*, *Ranunculus trichophyllus*, *Persicaria meisneriana*, *Tetraena decumbens* (no link to an African taxon);
+- *Ficus microcarpa*, which stays alien: its records carry the Asian author, L.f.
+
+Native status is only ever added by layers 2 and 3, never removed. This is
+the A10 lesson: no default to alien.
+
+`record_name_alien_taxon` flags 14 native species in the review table
+(*Sorghum bicolor*, *Lablab purpureus*, *Olea europaea* and others). Among the
+names of each, at least one taxon is recorded by WCVP only as introduced. That
+usually means a cultivated form or a merged alien.
+
+Effect on the planting pools: *Senegalia polyacantha* and *Xylopia parviflora*
+(both agroforestry) are native. Agroforestry is 197 native and 10 alien.
+
+Methods sentence: "Native status was assessed for the same taxon concept as
+the model: the WCVP taxa of all names under which at least half of a
+species' study-area records were filed (matched with authorship), plus, for
+12 species whose records all carry a name WCVP applies to a non-African
+taxon, the WCVP taxa of the African populations (Supplementary Table Sx)."
+
+*Per-pixel inputs.*
+- `tdwg_l3_units.tif`: each cell takes the unit containing its centre; cells whose centre is in the sea take the nearest unit. This replaces the "majority unit" rule above and differs only on the coast.
+- `native_units.csv`: species × native unit.
+- `unit_adjacency.csv`: units whose cells touch on the 0.25° grid (queen case).
+
+*Selection.* `pool_species()` builds the full-run species list from this table.
+The `all` species set also needs `SDM_FULL_RUN=yes`. The timing and pilot
+selections still use the v1 flags they were made with (`eligible_species()`).
+
 ### Q10. Background sampling — decided: target-group background, no replacement
 
 Every cell in the species' 500 km buffer that holds at least one record of any

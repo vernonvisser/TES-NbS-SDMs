@@ -50,8 +50,18 @@ load_template <- function(cfg) {
 #' (native to the mainland, or flagged for afforestation or agroforestry), with
 #' an occurrence file. The presence threshold is applied in sdm_prep(), after
 #' de-duplication to cells.
-#' NOTE: flags currently come from the v1 species list; the corrected flags
-#' (register A9, A10; WCVP, design Q9) replace this when those targets exist.
+#' Pool flags from the status_files target (WCVP native status and corrected
+#' PROTA / BGCI flags, design Q9; register A9, A10). Used for the full run.
+pool_species <- function(cfg, status_files) {
+  st <- utils::read.csv(status_files[basename(status_files) == "species_status.csv"],
+                        stringsAsFactors = FALSE)
+  sp <- sort(unique(gsub(" ", "_", st$species[st$in_pool])))
+  sp[file.exists(rp(cfg, cfg$occ_dir, paste0(sp, ".csv")))]
+}
+
+#' As pool_species(), but with the v1 species-list flags mapped to v2 names.
+#' Kept unchanged because the timing and pilot selections (made 2026-12-07)
+#' used it; not for new selections (v1 flags carry register A9, A10).
 eligible_species <- function(cfg, nm) {
   sc <- utils::read.csv(rp(cfg, cfg$species_file), stringsAsFactors = FALSE)
   sc$sp <- gsub(" ", "_", sc$name)

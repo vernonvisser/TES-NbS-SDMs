@@ -7,9 +7,9 @@
 #
 # Current stage: build step 2 (pilot, cfg$species_set). The species list is the
 # ~150-species pilot; occurrences and the target-group raster come from the v2
-# occurrence stage (R/occurrences.R). Pool flags still come from the v1 species
-# list, mapped to v2 accepted names. WCVP status, corrected flags,
-# post-processing and null models are added as later stages.
+# occurrence stage (R/occurrences.R). WCVP native status and corrected pool
+# flags come from the status stage (R/status.R); the full run selects species
+# from them. Post-processing and null models are added as later stages.
 #******************************************************************************
 
 library(targets)
@@ -86,8 +86,34 @@ occurrence_targets <- list(
     format = "file", packages = occ_pkgs)
 )
 
+## ---- Native status and pool flags (design Q9, Q12; R/status.R) -------------
+# WCVP native status for every occurrence-stage species, corrected PROTA / BGCI
+# pool flags, and the per-pixel inputs for the Q9 sensitivity. Writes to
+# status_config()$out_dir. The v1 list, PROTA and BGCI files are tracked so an
+# edit to any of them re-runs it.
+status_targets <- list(
+  tar_target(status_overrides, "status_overrides.csv", format = "file"),
+  tar_target(status_concepts, "status_concepts.csv", format = "file"),
+  tar_target(status_inputs, {
+    sc <- status_config()
+    srp(unlist(sc[c("v1_list", "prota_spp", "prota_uses", "bgci_file", "rastNA")]))
+  }, format = "file"),
+  # names the study-area records are filed under (records-based status rule)
+  tar_target(record_names_tbl,
+             record_names(gbif_extent, gbif_global, bien_raw, bien_names, occ_species,
+                          status_config()),
+             packages = c("arrow", "dplyr", "terra")),
+  tar_target(status_files, {
+    status_inputs
+    species_status(occ_species, cand_names, record_names_tbl,
+                   utils::modifyList(status_config(), list(overrides = status_overrides,
+                                                           concepts  = status_concepts)))
+  }, format = "file", packages = c("terra", "sf"))
+)
+
 list(
   occurrence_targets,
+  status_targets,
   tar_target(cfg, pipeline_config()),
   tar_target(scenario_file, rp(cfg, cfg$scenario_file), format = "file"),
   tar_target(stacks, stack_table(cfg, scenario_file)),
@@ -99,7 +125,9 @@ list(
     switch(cfg$species_set,
            timing = timing_species(cfg, cand_names),
            pilot  = pilot_species(cfg, cand_names, pilot_file),
-           all    = stop("full run not yet enabled (design section 7)"))
+           all    = if (identical(Sys.getenv("SDM_FULL_RUN"), "yes"))
+                        pool_species(cfg, status_files)
+                      else stop("full run needs SDM_FULL_RUN=yes (design section 7)"))
   }),
 
   # occ_summary and rast_back_v2 are referenced so that re-cleaning or a new
