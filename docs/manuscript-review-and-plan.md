@@ -311,10 +311,13 @@ African reviewer is most likely to raise.
 
 **(c) NbS types are not mutually exclusive and this is never stated.** `NbS_agroforestry` and `NbS_afforestation` are set independently, so a commercial timber species that is also in PROTA appears in both. Report the overlap explicitly (a five-set UpSet plot or a simple cross-tabulation in Table 1), and say whether it matters for the comparisons in §5.1. Related: the Madagascar/mainland split in Table 1 needs explaining — as written it reads as though there are two separate analyses, and the reader cannot tell whether a species can be counted in both columns.
 
-**v2:** species in both a restoration pool and a planting pool (154 mainland, 44
-Madagascar in v1) get a separate planting model where cultivated records (from
-BIEN and iNaturalist) add enough new cells (design doc Q8). So overlap now also
-has a modelling consequence, and Table 1 should show it. Note too that
+**v2:** species in both a restoration pool and a planting pool (225 mainland
+species in v2) use the same wild model in both pools in the main analysis. A
+sensitivity test refits 40 of them on wild + cultivated (iNaturalist) records,
+where those add enough new cells, and recomputes the planting pools (design
+doc Q8; revised 2026-12-19 from a main-analysis planting model, because
+cultivated records are mostly watered garden and street trees). Table 1
+should still show the overlap. Note too that
 "alien" in the Madagascar planting pools is mostly *mainland natives* (40 of 65
 afforestation, 106 of 116 agroforestry in v1). Madagascar is now out of scope
 (§10), so Table 1 has a single mainland column.
@@ -377,7 +380,7 @@ analyses that were Phase 2 now run on v2 outputs.
 
 **Phase 1 — decide what the paper is (about a week; can run alongside Phase 2's first steps)**
 1. Adopt the option-space framing (§3) and the revised aims/objectives (§4). Circulate to co-authors and get agreement *before* any more analysis — this determines what you compute.
-2. Resolve the typology questions in §7. **All three are now decided:** agroforestry keeps PROTA membership with all growth forms (a), nativity uses WCVP (b), and overlap is reported and handled through separate planting models (c).
+2. Resolve the typology questions in §7. **All three are now decided:** agroforestry keeps PROTA membership with all growth forms (a), nativity uses WCVP (b), and overlap is reported, with planting models on cultivated records as a sensitivity test (c; design Q8, revised 2026-12-19).
 3. ~~Decide Madagascar in or out.~~ **Decided 2026-12-04: mainland only** (design doc Q12). Madagascar may become a companion analysis later. Check that co-authors agree before the pilot, because this decides which species v2 fits.
 
 **Phase 2 — rebuild the SDMs as v2 (see `sdm-pipeline-design.md` §7)**

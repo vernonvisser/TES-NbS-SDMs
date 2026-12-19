@@ -48,7 +48,11 @@ study_units <- function(sc) {
   tpl <- terra::rast(sc$rastNA)
   cells <- which(!is.na(terra::values(tpl)[, 1]))
   xy  <- terra::xyFromCell(tpl, cells)
+  # Africa only (WGSRPD level 1 = 2). With planar geometry (s2 off) a polygon
+  # crossing the antimeridian, such as Fiji, becomes a band round the globe:
+  # it took 89 cells along 16.875 S and made Fijian natives "mainland" natives.
   pol <- rWCVPdata::wgsrpd3
+  pol <- pol[pol$LEVEL1_COD == 2, ]
   pol <- sf::st_make_valid(pol)
   pts <- sf::st_as_sf(data.frame(xy), coords = c("x", "y"), crs = 4326)
   old <- sf::sf_use_s2(FALSE); on.exit(sf::sf_use_s2(old))

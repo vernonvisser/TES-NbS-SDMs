@@ -218,7 +218,7 @@ The pipeline checks these counts and fails loudly if a species falls short.
      (*Dorotheanthus bellidiformis* → *Cleretum bellidiforme*, *Galenia
      africana* → *Aizoon africanum*).
    - **Wild records only** (`cfg$fit_cultivated = FALSE`): cultivated-flagged
-     records are left out of fitting until the planting models of Q8 exist.
+     records are left out of fitting (main analysis; planting models are a Q8 sensitivity test).
      Only 977 cleaned records are flagged, so the effect is negligible.
    - The pilot summary on v1 occurrences is kept as
      `C:/sdm_v2/model_summary_pilot_v1occ.csv`. Re-running the pilot on v2
@@ -515,9 +515,13 @@ removed. Botanic-garden records (`LIVING_SPECIMEN`) stay excluded, as in v1:
 they reflect garden care, not planting conditions.
 
 **Separate models for species in both a restoration pool and a planting pool —
-decided: yes, from BIEN and iNaturalist cultivated records, with a minimum-gain
-rule (proposal below; the exact cut-off is set once the download shows the
-numbers).** The idea: restoration means where a species persists unaided, so fit on
+revised 2026-12-19: sensitivity analysis only.** The main analysis uses the
+wild model for every species in every pool. Planting models on wild +
+cultivated records are fitted for the dual-use species that pass the
+minimum-gain rule, and planting-pool results are compared with and without
+them (reasons and numbers under "Result" below). Originally decided: yes, in
+the main analysis, from BIEN and iNaturalist cultivated records with a
+minimum-gain rule. The idea: restoration means where a species persists unaided, so fit on
 wild records; afforestation/agroforestry means where it can be grown, so fit on
 wild + cultivated records. 154 mainland (and 44 Madagascar, now out of scope:
 Q12) species are native
@@ -541,6 +545,52 @@ Proposal: build the cultivated set from those two sources; fit a separate
 planting model only for dual-use species whose cultivated records add a
 meaningful number of new cells (e.g. ≥ 10 cells or ≥ 10 % more), and reuse the
 wild model otherwise. Decide after the download, when the numbers are known.
+
+**Result (iNaturalist download 2026-12-18; decision 2026-12-19).** The dual-use
+species are the 225 modelled species (≥ 25 wild cells) that are mainland
+natives (Q9) and in an afforestation or agroforestry pool. GBIF and BIEN flag
+only 26 cultivated records for them, so the cultivated set is essentially
+iNaturalist. The API (`captive=true`, study-extent bounding box, one request a
+second) returned 13,976 observations. 222 species matched an iNaturalist taxon
+(9 of them through an iNaturalist synonym, e.g. *Ximenia caffra* → *X. afra*)
+and 3 matched none. Obscured observations (169) and those with positional
+accuracy ≥ 28 km (51) are dropped. Files: `C:/sdm_v2/inat_cultivated_records.csv`,
+`inat_cultivated_summary.csv`, `dual_use_cultivated_gain.csv`.
+
+Gain = cells with a cultivated record and no wild record:
+
+| New cells | Species |
+|---|---|
+| 0 | 76 |
+| ≥ 1 | 149 (median gain 2) |
+| ≥ 10 | 38 |
+| ≥ 10 cells or ≥ 10 % (the proposed rule) | **40** |
+| ≥ 10 cells and ≥ 10 % | 16 |
+
+The largest gains are garden and street trees: *Vachellia xanthophloea* +105
+cells on 247 wild (+43 %), *Kigelia africana* +74, *Vachellia sieberiana* +53,
+*Phoenix reclinata* +37, *Trichilia dregeana* +35.
+
+Why sensitivity only:
+- iNaturalist cultivated records are mostly gardens, parks and street trees:
+  watered, sheltered, in urban heat islands. A model on them describes where a
+  species can be kept alive with care, not where planting at scale would
+  succeed, which is the same reason `LIVING_SPECIMEN` is excluded above.
+- The cultivated records are urban, but the target-group background (Q10) is
+  built from wild records only, so a planting model could learn urban climate
+  rather than plantable climate. A matching background would need cultivated
+  records for every species.
+- Watered garden trees are less climate-limited, so their records would make
+  planting suitability look more tolerant of warming.
+- Which species qualify depends on iNaturalist popularity, so a pool would mix
+  planting and wild models on non-biological grounds.
+- For most of the 40 the gain is 10–30 cells on wild ranges of 100–600 cells.
+
+**Sensitivity test:** planting models for the 40 species, same settings as the
+main run; planting-pool results recomputed with them in place of the wild
+models. iNaturalist records are cited as such (no GBIF DOI), with licences
+checked before any data release. The 40 fits are separate from the full run,
+and the occurrence files the full run reads do not include iNaturalist records.
 
 **Cleaning revised after review (2026-12-15).** A step-by-step review of the
 first cleaning run (scores and evidence in the session record) led to these
@@ -695,18 +745,20 @@ no pool.
 
 | Pool | Species |
 |---|---|
-| In at least one pool | 7,070 |
-| Restoration (mainland native) | 6,990 |
+| In at least one pool | 7,063 |
+| Restoration (mainland native) | 6,981 |
 | Agroforestry | 207 (197 native, 10 alien) |
-| Afforestation | 147 (70 native, 76 alien, 1 no status) |
+| Afforestation | 147 (68 native, 78 alien, 1 no status) |
+
+(After the Fiji fix of 2026-12-19, below. Before it: 7,070, 6,990, and 70 / 76.)
 
 - 147 eligible species have no status. Almost all are bryophytes, so they drop out of the pools correctly.
 - Across all candidates, 296 species are flagged for agroforestry and 310 for afforestation.
 
 *Against the v1 flags* (4,244 v1 species that map to a v2 species):
-- Native status agrees for 4,174.
-- 64 move from alien to native. Most are the A10 lookup failures, e.g. *Securidaca longipedunculata*, *Dichrostachys cinerea*, *Harpephyllum caffrum*, *Croton sylvaticus*, *Grewia bicolor*.
-- 6 move from native to alien: *Morus alba*, *Sonchus asper*, *Solanum chrysotrichum* (WCVP records them introduced), *Persicaria lapathifolia* and *Berula erecta* (introduced per WCVP, disputed in floras), and *Arthropteris monocarpa* (no WCVP route to an African taxon).
+- Native status agrees for 4,173.
+- 63 move from alien to native. Most are the A10 lookup failures, e.g. *Securidaca longipedunculata*, *Dichrostachys cinerea*, *Harpephyllum caffrum*, *Croton sylvaticus*, *Grewia bicolor*.
+- 8 move from native to alien: *Morus alba*, *Sonchus asper*, *Solanum chrysotrichum* (WCVP records them introduced), *Persicaria lapathifolia* and *Berula erecta* (introduced per WCVP, disputed in floras), *Arthropteris monocarpa* (no WCVP route to an African taxon), and *Terminalia catappa* and *Nephrolepis cordifolia* (native only in Fiji among the units once counted; see the Fiji fix).
 - All 159 v1 agroforestry species keep the flag, and 23 more gain it. That gives 182 of the 183 expected under A9; the missing one is *Pouteria adolfi-friedericii*, which matches no candidate name.
 - All 90 v1 afforestation species keep the flag, plus 2.
 
@@ -788,6 +840,18 @@ taxon, the WCVP taxa of the African populations (Supplementary Table Sx)."
 - `tdwg_l3_units.tif`: each cell takes the unit containing its centre; cells whose centre is in the sea take the nearest unit. This replaces the "majority unit" rule above and differs only on the coast.
 - `native_units.csv`: species × native unit.
 - `unit_adjacency.csv`: units whose cells touch on the 0.25° grid (queen case).
+
+*Fiji fix (2026-12-19).* With planar geometry (s2 off), WGSRPD's Fiji polygon
+crosses the antimeridian and became a band round the globe: it took 89 grid
+cells along 16.875° S, and because Fiji is not in the excluded region 29 it
+counted as a mainland unit. Any species native to Fiji was therefore a
+"mainland native": 40 species, all Pacific or Asian (*Terminalia catappa*,
+*Casuarina equisetifolia*, *Pongamia pinnata*, *Pandanus tectorius*,
+*Cordyline fruticosa*, …), 9 of them eligible. `study_units()` now keeps only
+WGSRPD level-1 region 2 (Africa) before assigning cells; the grid holds 22
+units (CPV is the Caprivi Strip, not Cape Verde). Restoration fell from 6,990
+to 6,981 and afforestation natives from 70 to 68; the dual-use set fell from
+227 to 225.
 
 *Selection.* `pool_species()` builds the full-run species list from this table.
 The `all` species set also needs `SDM_FULL_RUN=yes`. The timing and pilot
