@@ -252,16 +252,19 @@ The pipeline checks these counts and fails loudly if a species falls short.
    - **Compute: 384 core-hours** (43.5 h wall on 10 workers); tuning is 97 %.
      Median 1.6 h per species, maximum 18 h. Time per species fits
      presences^0.8 × background^1.0 (log-log, R² = 0.99).
-3. **Full run.** All species in at least one mainland pool (Q12). 8,588
-   species reach 25 cells after the revised cleaning (8,086 before); those
-   that are neither mainland natives nor planting candidates drop out.
+3. **Full run.** All species in at least one mainland pool (Q12). 8,760
+   species reach 25 cells after the revised cleaning and the both-coordinates
+   rounding rule (8,588 under the either rule, 8,086 under v1 cleaning); those
+   that are neither mainland natives nor planting candidates drop out,
+   leaving **7,174** (Q9).
    **Compute estimate (2026-12-17): about 9,800 core-hours (≈ 34 days on 12
    workers)** for all 8,588, from the pilot timing model above (median 51
    cells, so about 0.5 h per species; background count predicted from
    presences, so rough). That is about twice the Q5 estimate. Recompute once
    the pool is known (Q9); the tuning-subset rule above was the main lever
    and was not adopted. The coarser multiplier grid (Q13, 2026-12-17) cuts
-   this by roughly 3,000 core-hours.
+   this by roughly 3,000 core-hours. Scaled to the 7,174 pool species, the
+   estimate is about 5,700 core-hours (≈ 20 days on 12 workers), still rough.
 4. **Post-processing and figures** from the new outputs only.
 
 ## 8. Questions and decisions
@@ -632,6 +635,14 @@ minute-precision records), precise to ~2 km, which is fine on the 0.25° grid.
 Records rounded to a quarter-degree grid have both coordinates rounded and are
 still dropped; BODATSA's x.125 centroids pass under either rule.
 
+*Result of the re-clean (run 3, 2026-12-19; 2.1 h wall, no errors).* Against
+run 2 (either rule): 145,198 more records pass the precision step and 76,587
+more survive to the end (12.92 M in all). 8,223 species gain cells (median
++1, 18,532 cells in all) and none lose any. 172 species cross the 25-cell
+threshold upwards, none downwards, so 8,760 species are eligible (8,588
+before); 111 of the 172 enter a pool (110 restoration, 2 agroforestry, 1
+afforestation). Run 2's summary is kept as `occurrence_summary_run2.csv`.
+
 **BIEN Namibia (checked 2026-12-18): no refetch.** BIEN returned 101 Namibian
 records against 16,483 for Botswana, but the pipeline keeps only records BIEN
 did not take from GBIF, and those are in line with the neighbours (Namibia 88,
@@ -741,18 +752,18 @@ record names and 12 through the concept table, below). The v1 fallback
 (step 4) is used for 25, and 738 have no status. A species with no status is in
 no pool.
 
-*Pools*, among the 8,588 species with ≥ 25 wild cells:
+*Pools*, among the 8,760 species with ≥ 25 wild cells after the run-3 re-clean (Q5):
 
 | Pool | Species |
 |---|---|
-| In at least one pool | 7,063 |
-| Restoration (mainland native) | 6,981 |
-| Agroforestry | 207 (197 native, 10 alien) |
-| Afforestation | 147 (68 native, 78 alien, 1 no status) |
+| In at least one pool | 7,174 |
+| Restoration (mainland native) | 7,091 |
+| Agroforestry | 209 (199 native, 10 alien) |
+| Afforestation | 148 (68 native, 79 alien, 1 no status) |
 
-(After the Fiji fix of 2026-12-19, below. Before it: 7,070, 6,990, and 70 / 76.)
+(After the Fiji fix of 2026-12-19, below. On the run-2 occurrences (8,588 eligible): 7,063, 6,981, 207, 147; before the Fiji fix: 7,070, 6,990, and 70 / 76 afforestation natives / aliens.)
 
-- 147 eligible species have no status. Almost all are bryophytes, so they drop out of the pools correctly.
+- 152 eligible species have no status (147 on run 2). Almost all are bryophytes, so they drop out of the pools correctly.
 - Across all candidates, 296 species are flagged for agroforestry and 310 for afforestation.
 
 *Against the v1 flags* (4,244 v1 species that map to a v2 species):
