@@ -316,6 +316,28 @@ the NbS pools:
 The small alien pools lose few species, so the comparison between pools
 survives. Report the cut-off and the numbers dropped in the methods.
 
+**Option for later (not decided, 2026-12-21): ensembles of small models for
+10–24 cells.** After the v2 re-clean, 4,827 mainland pool species have 10–24
+cells and are not modelled (`pipeline/coverage_gaps.R`). They are mostly
+range-restricted: 64 % of unmodelled species are recorded in a single WGSRPD
+unit, against 20 % of modelled ones. They are concentrated in the Cape, where
+only 39 % of the 13,489 restoration species recorded in Cape Provinces are
+modelled. Ensembles of small models (ESM; Lomba et al. 2010, *Biol. Conserv.*;
+Breiner et al. 2015, *Methods Ecol. Evol.*) fit many two-variable models and
+average them weighted by their evaluation score. That avoids overfitting with
+few points, and the method is reasonably supported down to about 10
+occurrences. If adopted:
+
+- Keep it as a **separate tier**: a different model class, not merged into the
+  ≥ 25 set. Report the main results with and without it.
+- It revisits this decision (Q2), so it needs the user's go-ahead and a
+  revised entry here, covering the variable pairs, the weighting metric,
+  evaluation with few points, thresholds and MESS.
+- Consider it only **after the ≥ 25-cell full run is done**. It concerns
+  different species and is cheap to fit, so it does not affect that run.
+- Raw occurrences alone were considered and rejected for the change analyses:
+  they carry no future projection.
+
 ### Q3. Do the 43 baseline stacks differ — checked: yes, but they are not 43 independent climates
 
 - The 43 stacks are 24 GCM–RCM pairs, 21 run under RCP4.5 and 22 under RCP8.5.

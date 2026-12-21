@@ -98,6 +98,9 @@ been settled:
   water-relevant analysis or remove the framing (plan §10, §9).
 - **Ecosystem services: earn the claim or drop it** (plan §4). The §6.4 outputs
   above make "earn it" much cheaper than it looked.
+- **Model the 10–24-cell species with ensembles of small models?** These are
+  4,827 pool species, mostly Cape endemics. The option would be a separate
+  tier, considered after the ≥ 25-cell v2 run finishes. See design doc Q2.
 - **Target journal.** Plan §9 recommends writing for *Journal of Applied
   Ecology* or *Ecological Solutions and Evidence* rather than aiming higher and
   being desk-rejected downwards.
