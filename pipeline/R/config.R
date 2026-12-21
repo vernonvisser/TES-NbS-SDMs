@@ -21,13 +21,24 @@ pipeline_config <- function() {
     scenario_file = "Output/Predictors/scenario_names.csv",
     quality_file  = "Output/Species_model_quality.csv",  # v1, timing set only
     species_file  = "Output/Species_list/Species_list_scenarios.csv",
-    species_set   = "pilot",    # "timing" (step 1), "pilot" (step 2), "all" (step 3)
+    species_set   = "all",      # "timing" (step 1), "pilot" (step 2), "all" (step 3)
 
     ## ---- climate simulations (design Q7) ----------------------------------
-    drop_models   = "HadGEM2-ES",           # matched against scenario names
+    drop_models   = "HadGEM2-ES",           # matched against scenario names (Q7)
+    # ensemble members rated "bad" for modelling by the CSAG dataset providers
+    # (docs/tables-bias-corrected-dataset_nov2026.xlsx, sheet "Table 2 updated",
+    # column G); exact scenario names, both RCPs (design Q16, 2026-12-21)
+    drop_scenarios = c("CCCma-CanRCM4.r2-CCCma-CanESM2.r1i1p1",
+                       "SMHI-RCA4.v1-CCCma-CanESM2.r1i1p1",
+                       "SMHI-RCA4.v1-CSIRO-QCCCE-CSIRO-Mk3-6-0.r1i1p1",
+                       "SMHI-RCA4.v1-IPSL-IPSL-CM5A-MR.r1i1p1",
+                       "SMHI-RCA4.v1-MIROC-MIROC5.r1i1p1",
+                       "SMHI-RCA4.v1-NCC-NorESM1-M.r1i1p1",
+                       "SMHI-RCA4.v1-NOAA-GFDL-GFDL-ESM2M.r1i1p1",
+                       "UQAM-CRCM5.v1-CCCma-CanESM2.r1i1p1"),
     levels        = c("1.0", "1.5", "2.0", "3.0", "4.0"),
     baseline      = "1.0",
-    expected_sims = c(`1.0` = 36, `1.5` = 36, `2.0` = 35, `3.0` = 22, `4.0` = 14),
+    expected_sims = c(`1.0` = 21, `1.5` = 21, `2.0` = 21, `3.0` = 11, `4.0` = 10),  # Q7, Q16
 
     ## ---- data rules (design Q2, Q10, C2) -----------------------------------
     min_pres      = 25,         # de-duplicated presences, one per cell
@@ -39,7 +50,7 @@ pipeline_config <- function() {
     ## ---- model (design section 3, Q1, Q13) ---------------------------------
     features      = "lqp",
     reg_grid      = c(0.5, 1, 2, 4, 8),   # design Q13 (coarse grid, 2026-12-17)
-    aicc_check    = TRUE,       # AICc selection as well (pilot sensitivity, Q13);
+    aicc_check    = FALSE,      # AICc selection as well (pilot sensitivity, Q13);
                                 # FALSE for the full run
     corcut        = 0.7,        # covsel collinearity cut-off
     force_vars    = "Accessibility",

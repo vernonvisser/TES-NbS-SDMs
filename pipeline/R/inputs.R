@@ -19,11 +19,13 @@ to_v2 <- function(sp, nm) {
 
 #' One row per climate stack file the pipeline uses: simulation number (the
 #' row of scenario_names.csv, i.e. the n in env_stack<n>), warming level, path.
-#' Simulations from cfg$drop_models are excluded (design Q7).
+#' Simulations from cfg$drop_models (design Q7) and cfg$drop_scenarios (Q16)
+#' are excluded.
 stack_table <- function(cfg, scenario_file) {
   sc <- utils::read.csv(scenario_file, stringsAsFactors = FALSE)
   sc$sim <- seq_len(nrow(sc))
-  drop <- grepl(paste(cfg$drop_models, collapse = "|"), sc$scenario)
+  drop <- grepl(paste(cfg$drop_models, collapse = "|"), sc$scenario) |
+    sc$scenario %in% cfg$drop_scenarios
   rows <- lapply(cfg$levels, function(l) {
     col  <- paste0("temp_", l)
     keep <- sc$sim[!drop & !is.na(sc[[col]])]

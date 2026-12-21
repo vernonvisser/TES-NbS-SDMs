@@ -1,7 +1,8 @@
 # SDM pipeline v2: design
 
-Status: draft, 2026-12-04. All design questions decided (section 8). Nothing
-here is built yet. Nothing here is built yet. The full list of v1 bugs is in
+Status: draft, 2026-12-04; updated 2026-12-20. All design questions decided
+(section 8). Built: occurrence and status stages, timing run and pilot
+(section 7, steps 1-2); the full run (step 3) is next. The full list of v1 bugs is in
 [`v1-bug-register.md`](v1-bug-register.md).
 
 ## 1. Why rebuild
@@ -74,8 +75,8 @@ Decided (fixes):
 | Packages | pinned with `renv` (Q6) |
 | Study region | **mainland only**; Madagascar is out of the paper (Q12) |
 | Agroforestry pool | PROTA membership (names correctly mapped to GBIF, register A9), **all growth forms**: herbaceous crops are agroforestry components. Growth form is recorded per species for reporting, not used as a filter |
-| Climate simulations | HadGEM2-ES dropped: 36 / 36 / 35 / 22 / 14 at +1 / 1.5 / 2 / 3 / 4 °C (Q7) |
-| +2 °C projections | every simulation that reaches +2 °C (35), not 26 |
+| Climate simulations | HadGEM2-ES dropped (Q7) and the 15 members the data providers rate "bad" dropped (Q16): **21 / 21 / 21 / 11 / 10** at +1 / 1.5 / 2 / 3 / 4 °C |
+| +2 °C projections | every retained simulation that reaches +2 °C (21; 35 before Q16), not 26 |
 | Clamping | clamp = TRUE for every projection (Q4) |
 | MESS | computed per stack × warming level within the projection domain; MESS < 0 is a separate "novel" state, never counted as loss (Q4); Accessibility never included (register A2) |
 | Projection domain | the species' accessible area: land cells within the 500 km calibration buffer, at every warming level; NA outside (Q4, revised 2026-12-08) |
@@ -265,6 +266,24 @@ The pipeline checks these counts and fails loudly if a species falls short.
    and was not adopted. The coarser multiplier grid (Q13, 2026-12-17) cuts
    this by roughly 3,000 core-hours. Scaled to the 7,174 pool species, the
    estimate is about 5,700 core-hours (≈ 20 days on 12 workers), still rough.
+   *Pre-launch check (2026-12-20).* `pool_species()` lists 7,616 species: the
+   7,174 plus 442 planting candidates whose occurrence file is written whatever
+   their cell count; `sdm_prep()` skips those as `too_few_presences` at no
+   cost. Only the model targets are outdated (the Q13 grid change), not the
+   occurrence or status stages. A smoke test outside the store on full-run
+   settings (`aicc_check = FALSE`, 0.5/1/2/4/8 grid) ran three species end
+   to end with no failed fits: *Morella spathulata* (30 presences, 5.5 min),
+   *Reseda lutea* (51, 11 min), *Moringa oleifera* (110 presences, 7,773
+   background, 66 min). Outputs average about 5 MB per species (pilot), so
+   ~36 GB for the full run on C: (476 GB free). To launch: set
+   `species_set = "all"` and `aicc_check = FALSE` in `pipeline_config()`, and
+   `SDM_FULL_RUN=yes`.
+   *First launch stopped (2026-12-21).* The run launched 2026-12-20 13:33 was
+   stopped after 21 h and 370 of 7,616 species, when the data providers'
+   model ratings arrived (Q16). Its 348 species folders were deleted; its log
+   is kept as `C:/sdm_v2/full_run_aborted_2026-12-21.log`. With 21 instead of
+   36 baseline stacks, tuning and fitting shrink by about 40 %: roughly
+   3,300 core-hours (≈ 12 days on 10 workers), still rough.
 4. **Post-processing and figures** from the new outputs only.
 
 ## 8. Questions and decisions
@@ -1171,3 +1190,43 @@ is 5 % larger.
 
 **Reference.** Weiss, D.J. et al. 2018. A global map of travel time to cities
 to assess inequalities in accessibility in 2015. *Nature* 553: 333–336.
+
+### Q16. Climate ensemble members rated unsuitable — decided: drop them (2026-12-21)
+
+The CSAG dataset providers rated each bias-corrected ensemble member for
+modelling (`docs/tables-bias-corrected-dataset_nov2026.xlsx`, sheet "Table 2
+updated", column G, "Status for modelling purposes"; the plain "Table 2"
+sheet lists only the good members). All 43 simulations in
+`scenario_names.csv` match a row on scenario name and RCP. 15 are rated
+"bad", every one for both RCPs where both exist:
+
+| Ensemble member (RCM-GCM) | Simulations |
+|---|---|
+| CCCma-CanRCM4.r2 - CCCma-CanESM2 | 1, 2 |
+| SMHI-RCA4.v1 - CCCma-CanESM2 | 22, 23 |
+| SMHI-RCA4.v1 - CSIRO-Mk3-6-0 | 26, 27 |
+| SMHI-RCA4.v1 - IPSL-CM5A-MR | 30, 31 |
+| SMHI-RCA4.v1 - MIROC5 | 32, 33 |
+| SMHI-RCA4.v1 - NorESM1-M | 38, 39 |
+| SMHI-RCA4.v1 - GFDL-ESM2M | 40, 41 |
+| UQAM-CRCM5.v1 - CCCma-CanESM2 | 42 |
+
+**Decision.** Drop them (`drop_scenarios` in `pipeline_config()`, exact
+scenario names). The providers rate the seven HadGEM2-ES members "good", but
+they stay dropped: Q7 is a fault in our derived stacks (scrambled monthly
+precipitation), not in the model, and they can come back only if the stacks
+are rebuilt. Retained: 21 / 21 / 21 / 11 / 10 simulations at +1 / 1.5 / 2 /
+3 / 4 °C, covering 6 RCMs and 5 GCMs at baseline (12 RCM-GCM pairs).
+
+**Why it needed a restart, not a filter.** Fits, thresholds and projections
+are per simulation, so bad layers could be dropped afterwards, but the
+multiplier is chosen on cross-validation pooled over every baseline stack
+(Q1); keeping the bad stacks would leave every multiplier tuned partly on
+climates the providers say not to use. Dropping them also removes about
+40 % of the compute.
+
+**Consequences.** +3 and +4 °C now rest on 11 and 10 simulations (22 and 14
+before), so their ensemble spread is less well sampled; report the counts per
+level. The v1 models used all 43 simulations, so the v1-vs-v2 sensitivity
+comparison also differs in ensemble membership; compare on the shared
+members where it matters.
