@@ -104,56 +104,112 @@ Kept from v1 (unchanged unless revisited):
 
 ## 4. Pipeline
 
-One dynamic branch per species. Every per-species output is a file target.
+*Updated 2026-12-23 to match `pipeline/_targets.R`.*
+
+The names below are the target names. Occurrences are cleaned in batches of
+species; the models run as one dynamic branch per species.
 
 ```
-occurrence acquisition (Q5, Q8)
-  gbif_download (global) ─┐
-  bien_download ──────────┼→ clean_occurrences → occurrences/<sp>.csv
-  (cultivated sources, Q8)┘     (+ cultivated flag column)
-        │  downloads cached once; cue = "never" after the first run so a
-        │  rebuild never re-downloads by accident
-inputs (file targets)
-  occurrences/<sp>.csv, predictors/*.tif, rastNA, rast_back, species table
-        │
-species_list ── species in ≥ 1 mainland pool (Q12), with ≥ 25 presences
-        │  (pattern = map(species_list))
-        ├─ prep_<sp>        presences, background, covsel vars, CV folds   (.rds)
-        ├─ tune_<sp>        CV over the grid → chosen multiplier, CV table (.rds)
-        ├─ fit_<sp>         36 final models, one per baseline stack        (.rds)
-        ├─ project_<sp>     continuous maps                                (.tif)
-        ├─ mess_<sp>        MESS per stack × warming level                 (.tif)
-        └─ binary_<sp>      threshold; state 0/1/2 (unsuitable/suitable/novel) (.tif)
-        │
-quality_table           AUC, Boyce, n presences, n background, chosen multiplier
-presence_matrices       species × pixel, per warming level (null model input)
-change_measures         richness, loss, gain, Jaccard *dissimilarity*
-null_models             A, B, C, plus quality-filter sensitivity runs
-figures, tables
+OCCURRENCES (Q5, Q8; R/occurrences.R)
+  cand_names → occ_species             candidate species and their GBIF keys
+        ├─ gbif_extent                 GBIF download, study extent
+        ├─ gbif_global                 GBIF download, global (planting candidates)
+        └─ bien_raw, bien_names        BIEN download and name matching
+        │     frozen after the first run (cue = "never"); a new GBIF request
+        │     also needs SDM_GBIF_SUBMIT=yes
+  occ_clean (one branch per batch)     → occurrences/<sp>.csv
+        ├─ occ_summary                 → occurrence_summary.csv, name_matching.csv
+        └─ rast_back_v2                → rast_back.tif, target-group counts (Q10)
+
+NATIVE STATUS AND POOLS (Q9, Q12; R/status.R)
+  status_files                         → status/species_status.csv and others
+
+MODELS (R/inputs.R, R/sdm.R)
+  cfg, scenario_file → stacks          climate stacks kept (Q7, Q16); layer
+        │                              counts checked here
+  species ── in ≥ 1 mainland pool (Q12) with an occurrence file;
+        │    the full set needs SDM_FULL_RUN=yes
+        │  (one branch per species from here)
+        ├─ prep         presences, background, covsel variables, CV folds
+        ├─ tune         CV over the grid → multiplier, thresholds per simulation
+        ├─ proj         21 final models, one per baseline stack; projections
+        │               and MESS at every level → cont_*.tif, mess_*.tif
+        ├─ bin          threshold and MESS → state_*.tif, bin_*.tif; range change
+        └─ summary_row  AUC, Boyce, OR10, presences, background, multiplier,
+        │               failed fits, novelty and range change per level
+  model_summary                        → model_summary.csv, all species
 ```
 
-`tune` and `fit` are separate targets so a change to the threshold rule or the
-MESS rule re-runs only what follows, not the model fits.
+A species that can't be modelled, for example with fewer than 25 presences
+(Q2), is skipped at `prep`, passes through the later steps, and appears in
+`model_summary.csv` with its status. An error in one species does not stop the
+others (`error = "continue"`).
+
+**What re-runs after a change.** Fitting, projection and MESS are one target
+(`proj`), so changing any of them repeats all three. Thresholds are calculated
+in `tune`, so a new threshold rule re-runs `tune` and everything after it. The
+novel-climate rule (MESS < 0) is applied in `bin`, so changing it for the maps
+re-runs only `bin` and `summary_row`; the share of novel climate in the summary
+is calculated in `proj`. Any change to `pipeline_config()` that alters `cfg`
+re-runs every species, so do not edit it while a run is in progress.
+
+**Not built yet: post-processing.** Presence matrices, change measures
+(richness, loss, gain, Jaccard *dissimilarity*), the null models (A, B, C, plus
+quality-filter sensitivity runs), figures and tables are still to be written
+for v2 (section 6; section 7, step 4).
 
 ## 5. Output layout
 
-One multi-layer GeoTIFF per species, warming level and product, with layers named
-by simulation number (`sim_01` … `sim_43`, keeping the original numbering of
-`Output/Predictors/env_stack<n>`, so the dropped HadGEM2-ES numbers are simply
-absent):
+*Updated 2026-12-23 to match what the pipeline writes.*
+
+One multi-layer GeoTIFF per species, warming level and product, on local disk
+(`cfg$out_dir`):
 
 ```
-C:/sdm_v2/species/<sp>/
-  cont_1.0.tif   cont_1.5.tif   cont_2.0.tif   cont_3.0.tif   cont_4.0.tif
-  mess_1.0.tif   mess_1.5.tif   …
-  bin_1.0.tif    bin_1.5.tif    …
-  tuning.csv     model_summary.csv
+C:/sdm_v2/
+  species/<sp>/
+    cont_<level>.tif     continuous suitability (cloglog, clamped)
+    mess_<level>.tif     MESS; < 0 = novel climate (excludes Accessibility)
+    state_<level>.tif    0 = unsuitable, 1 = suitable, 2 = novel (MESS < 0)
+    bin_<level>.tif      0 / 1 as in state; novel cells are NA
+  _targets/              targets store (see below)
+  model_summary.csv      one row per species, written when the run ends
 ```
 
-This replaces ~310 single-layer files per species with ~17, cuts I/O, and makes
+`<level>` is 1.0 (the baseline), 1.5, 2.0, 3.0 or 4.0, so each species has 20
+files. Cells outside the species' accessible area are NA in every product (Q4).
+
+**Layers** are named by simulation number (`sim_01` … `sim_43`), keeping the
+original numbering of `Output/Predictors/env_stack<n>`. The numbers of dropped
+simulations (HadGEM2-ES, Q7; members rated unsuitable, Q16) are simply absent.
+Match layers across levels by name, never by position. There are
+21 / 21 / 21 / 11 / 10 layers at the five levels. `stack_table()` checks these
+counts against `cfg$expected_sims` before any species is modelled and stops the
+run if they differ. A simulation whose model fit failed keeps its layer, filled
+with NA, and is counted in `failed_fits` in the summary.
+
+This replaces ~310 single-layer files per species, cuts I/O, and makes
 simulation identity explicit, which removes the loop-index naming bug by
-construction. Layer counts per level are expected to be 36 / 36 / 35 / 22 / 14.
-The pipeline checks these counts and fails loudly if a species falls short.
+construction.
+
+**In the targets store, not in the species folders:** presences, background
+and folds (`prep`), the tuning results, chosen multiplier and thresholds
+(`tune`), and the per-species statistics (`summary_row`). Read them with
+`targets::tar_read()`. The fitted maxnet models are not saved; they can be
+refitted from `prep` and `tune`.
+
+**Cautions:**
+
+- The rasters are written as a side effect, not tracked as file targets.
+  `targets` will not notice if one is deleted or changed by hand.
+- `species/` can hold folders from earlier runs. Take the species list from
+  `model_summary.csv` (`status == "ok"`), not from the folder names. Known
+  leftovers from the pilot: *Dorotheanthus bellidiformis* and
+  *Galenia africana*, which are not in the current pool.
+- Until the full run ends, `model_summary.csv` is the one from an earlier run.
+- **To do after the full run:** copy the final products to Dropbox
+  (`Output/v2/`, section 2). The pipeline has no step for this, and until it is
+  done the local disk holds the only copy.
 
 ## 6. Post-processing changes carried over
 
